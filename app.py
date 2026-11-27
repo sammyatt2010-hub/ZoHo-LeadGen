@@ -383,10 +383,9 @@ def hero_html(active_step: int) -> str:
     stepper = '<div class="pe-step-sep"></div>'.join(parts)
     return (
         '<div class="pe-hero"><div>'
-        '<div class="pe-eyebrow"><span class="dot"></span>Zoho CRM · Companies House · Open web</div>'
+        f'<div class="pe-eyebrow"><span class="dot"></span>{esc(campaign()["label"])} · Zoho CRM · Companies House · Open web</div>'
         '<div class="pe-title">Lead <span>Revival</span></div>'
-        '<div class="pe-sub">Bring untouched CRM leads back to life: fill the gaps, find the decision-maker,'
-        ' then send a personalised pitch and one-page overview.</div>'
+        f'<div class="pe-sub">{esc(campaign()["hero"])}</div>'
         f'</div><div class="pe-stepper">{stepper}</div></div>'
     )
 
@@ -2558,6 +2557,95 @@ def looks_like_company_name(name: str) -> bool:
                            or "communications" in flat)
 
 
+def _early_secret(key: str, default: str) -> str:
+    try:
+        return str(st.secrets.get(key, default) or default)
+    except Exception:
+        return default
+
+
+# ---------- Campaigns: pick one in the sidebar. Each has its own email, PDF, Zoho tag and sent log. ----------
+CAMPAIGNS: Dict[str, Dict[str, Any]] = {
+    "telecoms": {
+        "label": "📞 Telecoms pitch",
+        "short": "pitch",
+        "tag": "",
+        "log_secret": "GITHUB_CRM_LOG_PATH", "log_file": "crm_sent_log.json", "log_local": ".crm_sent_log.json",
+        "hero": "Bring untouched CRM leads back to life: fill the gaps, find the decision-maker,"
+                " then send a personalised pitch and one-page overview.",
+        "pdf_prefix": "SY_Communications",
+    },
+    "cctv": {
+        "label": "📹 CCTV security notice",
+        "short": "CCTV security notice",
+        "tag": _early_secret("CCTV_TAG", "CCTV Security Notice"),
+        "log_secret": "GITHUB_CRM_CCTV_LOG_PATH", "log_file": "crm_cctv_sent_log.json",
+        "log_local": ".crm_cctv_sent_log.json",
+        "hero": "CCTV security notice: let leads know about the Hikvision camera vulnerability (CVE-2021-36260),"
+                " how to protect their system, and how we can help with CCTV, broadband, networking and phones.",
+        "pdf_prefix": "SY_Communications_CCTV_security",
+    },
+}
+if "w_campaign" not in st.session_state:  # Bookmarkable: ?campaign=cctv
+    st.session_state["w_campaign"] = st.query_params.get("campaign") if st.query_params.get("campaign") in CAMPAIGNS else "telecoms"
+
+
+def campaign_key() -> str:
+    k = st.session_state.get("w_campaign")
+    return k if k in CAMPAIGNS else "telecoms"
+
+
+def campaign() -> Dict[str, Any]:
+    return CAMPAIGNS[campaign_key()]
+
+
+CCTV_CVE = "CVE-2021-36260"
+CCTV_ALERT_LINE = (
+    f"A critical flaw ({CCTV_CVE}) lets attackers take control of unpatched cameras and recorders over the"
+    " internet, without a password. It's still being actively exploited."
+)
+CCTV_FIX_INTRO = "The good news is that it's straightforward for us to put right for you:"
+CCTV_FIXES = [
+    "Free check of your CCTV system",
+    "Cameras and recorder fully secured",
+    "Your network locked down",
+    "Ongoing support from one local team",
+]
+CCTV_PARTNER_INTRO = "One partner for your whole setup:"
+CCTV_SERVICES = [
+    "CCTV & security",
+    "Business broadband & second lines",
+    "Network security & firewalls",
+    "Hosted phone systems",
+]
+CCTV_CTA = ("Can we book a free 15-minute CCTV security check? Just reply with a good time to call and we'll take it"
+            " from there.")
+
+
+def build_cctv_pitch(lead: "ScrapedLead", vertical_key: str, include_attachment_line: bool = True) -> str:
+    config = VERTICAL_PRESETS.get(vertical_key, VERTICAL_PRESETS["General Business"])
+    sender = get_sender()
+    first_name, _ = infer_contact_name_and_role(lead, vertical_key)
+    greeting_name = first_name if first_name != config["fallback_greeting"] else "there"
+    who = f"I'm {sender['name']} from {SENDER_COMPANY}" if sender.get("name") else f"It's {SENDER_COMPANY} here"
+    parts = [
+        f"Hi {greeting_name},",
+        f"{who}. We're contacting local businesses about a security issue affecting many Hikvision CCTV cameras"
+        " and recorders, including some sold under other brand names.",
+        CCTV_ALERT_LINE,
+        CCTV_FIX_INTRO,
+        "\n".join(f"- {x}" for x in CCTV_FIXES),
+        CCTV_PARTNER_INTRO,
+        "\n".join(f"- {x}" for x in CCTV_SERVICES),
+    ]
+    if include_attachment_line:
+        parts.append("I've attached a one-page summary.")
+    parts.append(CCTV_CTA)
+    parts.append(build_signature(sender))
+    parts.append("P.S. If this isn't relevant, just reply \"no thanks\" and I won't get in touch again.")
+    return "\n\n".join(parts)
+
+
 def get_sender() -> Dict[str, str]:
     sender = dict(SENDER_DEFAULTS)
     sender.update({k: v for k, v in st.session_state.get("sender_profile", {}).items() if v})
@@ -2583,6 +2671,8 @@ def build_signature(sender: Dict[str, str]) -> str:
 
 
 def build_email_subject(lead: ScrapedLead, vertical_key: str) -> str:
+    if campaign_key() == "cctv":
+        return f"Security notice: is the CCTV at {lead_display_name(lead)} protected?"
     copy = SECTOR_COPY.get(vertical_key, SECTOR_COPY["Estate & Lettings Agents"])
     crms = VERTICAL_PRESETS.get(vertical_key, VERTICAL_PRESETS["Estate & Lettings Agents"])["crms"]
     return copy["subject"].format(company=lead_display_name(lead), crm1=crms[0])
@@ -2594,6 +2684,8 @@ def build_email_pitch(
     include_attachment_line: bool = True,
     include_switchover: bool = True,
 ) -> str:
+    if campaign_key() == "cctv":
+        return build_cctv_pitch(lead, vertical_key, include_attachment_line)
     config = VERTICAL_PRESETS.get(vertical_key, VERTICAL_PRESETS["Estate & Lettings Agents"])
     copy = SECTOR_COPY.get(vertical_key, SECTOR_COPY["Estate & Lettings Agents"])
     sender = get_sender()
@@ -2671,10 +2763,12 @@ def _email_branded_html(body: str, subject: str = "") -> str:
         return (f'<tr><td style="padding:0 36px 16px 36px;{font};font-size:15px;line-height:1.6;color:#1f2937;{extra}">'
                 f"{inner}</td></tr>")
 
+    _last = ""
     for block in blocks:
         if not block.strip():
             continue
         first = block.lstrip()
+        prev_low, _last = _last, first.lower()  # The block before this one (e.g. "One partner for…")
         if first.startswith("P.S."):
             ps = block
             continue
@@ -2683,6 +2777,24 @@ def _email_branded_html(body: str, subject: str = "") -> str:
             sig_lines += [l for l in block.split("\n") if l.strip()]
             continue
         lines = [l for l in block.split("\n") if l.strip()]
+        if lines and all(l.lstrip().startswith("- ") for l in lines) and prev_low.startswith("one partner for"):
+            items = [l.lstrip()[2:] for l in lines]  # Services: solid brand tiles, so they stand apart from the ticks
+            cells = ""
+            for i in range(0, len(items), 2):
+                pair = items[i:i + 2]
+                tds = "".join(
+                    f'<td width="50%" valign="top" style="padding:5px">'
+                    f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+                    f'<td bgcolor="{purple}" style="background:{purple};border-radius:6px;padding:13px 14px;'
+                    f'{font};font-size:14px;font-weight:700;color:#ffffff">'
+                    f'<span style="color:{teal}">&#9679;</span>&nbsp; {e(it)}</td></tr></table></td>'
+                    for it in pair)
+                if len(pair) == 1:
+                    tds += '<td width="50%"></td>'
+                cells += f"<tr>{tds}</tr>"
+            rows.append(f'<tr><td style="padding:0 31px 14px 31px"><table role="presentation" width="100%" '
+                        f'cellpadding="0" cellspacing="0" border="0">{cells}</table></td></tr>')
+            continue
         if lines and all(l.lstrip().startswith("- ") for l in lines):
             items = [l.lstrip()[2:] for l in lines]
             cells = ""
@@ -2708,6 +2820,29 @@ def _email_branded_html(body: str, subject: str = "") -> str:
                 f'cellspacing="0" border="0"><tr><td style="background:#fff7e8;border:1px solid #f5c26b;border-radius:8px;'
                 f'padding:14px 16px;{font};font-size:14px;line-height:1.55;color:#7a4b00">'
                 f'<strong style="color:#b45309">&#9200; BT switch-off: January 2027</strong><br>{e(block)}</td></tr></table></td></tr>')
+            continue
+        if first in (CCTV_FIX_INTRO, CCTV_PARTNER_INTRO):
+            rows.append(para(block, f"font-weight:700;color:{purple};padding-bottom:8px"))
+            continue
+        if CCTV_CVE.lower() in low and "critical" in low:
+            rows.append(
+                f'<tr><td style="padding:2px 36px 18px 36px"><table role="presentation" width="100%" cellpadding="0" '
+                f'cellspacing="0" border="0"><tr><td style="background:#fff7e8;border:1px solid #f5c26b;border-radius:8px;'
+                f'padding:14px 16px;{font};font-size:14px;line-height:1.55;color:#7a4b00">'
+                f'<strong style="color:#b45309">&#9888;&#65039; Security notice</strong><br>{e(block)}</td></tr></table></td></tr>')
+            continue
+        if low.startswith("can we book a free 15-minute cctv"):
+            head, _, rest = first.partition("?")
+            href = (f"mailto:{sender.get('email', '')}?subject={quote('CCTV security check: ' + (subject or ''))}"
+                    f"&body={quote('Hi, please get in touch about a CCTV security check. A good time to call is: ')}")
+            rows.append(
+                f'<tr><td align="center" style="padding:8px 36px 6px 36px">'
+                f'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
+                f'<td align="center" bgcolor="{teal}" style="border-radius:8px">'
+                f'<a href="{e(href)}" style="display:inline-block;padding:13px 30px;{font};font-size:15px;font-weight:700;'
+                f'color:#ffffff;text-decoration:none;border-radius:8px">Book my free CCTV security check &rarr;</a></td></tr></table></td></tr>')
+            if rest.strip():
+                rows.append(para(rest.strip(), "text-align:center;font-size:14px;color:#4b5563;padding-top:10px"))
             continue
         if low.startswith("worth a quick") or ("demo" in low and "?" in first and len(first) < 260):
             head, _, rest = first.partition("?")
@@ -2764,7 +2899,8 @@ def _email_branded_html(body: str, subject: str = "") -> str:
         f'<tr><td bgcolor="{purple}" style="background:{purple};padding:22px 36px;border-radius:12px 12px 0 0">'
         f'<div style="{font};font-size:20px;font-weight:800;color:#ffffff;letter-spacing:.2px">'
         f'SY <span style="color:{teal}">Communications</span></div>'
-        f'<div style="{font};font-size:12px;color:#c9c3ec;margin-top:3px">Business phones that work with your software</div>'
+        f'<div style="{font};font-size:12px;color:#c9c3ec;margin-top:3px">'
+        f'{"CCTV, broadband, networking &amp; business phones" if campaign_key() == "cctv" else "Business phones that work with your software"}</div>'
         f'</td></tr>'
         f'<tr><td height="4" bgcolor="{teal}" style="background:{teal};font-size:0;line-height:0">&nbsp;</td></tr>'
         f'<tr><td style="padding:28px 0 0 0;font-size:0;line-height:0">&nbsp;</td></tr>'
@@ -2842,6 +2978,223 @@ def _box(pdf: FPDF, x: float, y: float, w: float, h: float, style: str = "F", ra
         pdf.rect(x, y, w, h, style=style, round_corners=True, corner_radius=radius)
     except TypeError:  # Older fpdf2 without rounded corners
         pdf.rect(x, y, w, h, style=style)
+
+
+def create_cctv_overview_pdf(lead: Optional[ScrapedLead]) -> bytes:
+    """One-page CCTV security notice: the Hikvision issue, how to protect a system, and how we help."""
+    sender = get_sender()
+    T = sanitize_pdf_text
+    purple, purple2, teal = BRAND_PURPLE, BRAND_PURPLE_2, BRAND_TEAL
+    ink, grey, light = (30, 30, 46), (95, 100, 120), (244, 243, 250)
+    amber_bg, amber, amber_ink = (255, 247, 232), (217, 119, 6), (122, 75, 0)
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=False)
+    pdf.set_margins(14, 14, 14)
+    pdf.add_page()
+    W, L, R = 210, 14, 196
+    CW = R - L
+
+    # Header band
+    pdf.set_fill_color(*purple)
+    pdf.rect(0, 0, W, 50, "F")
+    pdf.set_fill_color(*purple2)
+    pdf.rect(0, 46, W, 4, "F")
+    pdf.set_fill_color(*teal)
+    pdf.rect(0, 50, W, 1.2, "F")
+    pdf.set_fill_color(*teal)
+    pdf.ellipse(L, 13, 14, 14, "F")
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.set_xy(L, 17.5)
+    pdf.cell(14, 5, "SY", align="C")
+    pdf.set_xy(L + 18, 13)
+    pdf.set_font("Helvetica", "B", 17)
+    pdf.cell(100, 8, "SY Communications")
+    pdf.set_xy(L + 18, 21)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(190, 184, 230)
+    pdf.cell(100, 5, "CCTV, broadband, networking & business phones")
+    pdf.set_xy(L, 31)
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.set_text_color(255, 255, 255)
+    pdf.multi_cell(108, 6, "CCTV security notice: Hikvision cameras and recorders", align="L")
+    if lead:
+        pdf.set_fill_color(*purple2)
+        _box(pdf, 128, 11, 68, 26)
+        pdf.set_xy(132, 14)
+        pdf.set_font("Helvetica", "B", 6.5)
+        pdf.set_text_color(*teal)
+        pdf.cell(60, 4, "PREPARED FOR")
+        pdf.set_xy(132, 19)
+        pdf.set_font("Helvetica", "B", 10.5)
+        pdf.set_text_color(255, 255, 255)
+        pdf.multi_cell(61, 4.6, T(lead_display_name(lead)[:60]), align="L")
+        pdf.set_xy(132, 30.5)
+        pdf.set_font("Helvetica", "", 7.5)
+        pdf.set_text_color(190, 184, 230)
+        pdf.cell(60, 4, T(pd.Timestamp.now().strftime("%B %Y")))
+
+    def heading(text: str, yy: float) -> float:
+        pdf.set_xy(L, yy)
+        pdf.set_font("Helvetica", "B", 8)
+        pdf.set_text_color(*teal)
+        pdf.cell(CW, 4, text.upper())
+        pdf.set_draw_color(*teal)
+        pdf.set_line_width(0.5)
+        pdf.line(L, yy + 5.2, L + 10, yy + 5.2)
+        return yy + 8
+
+    # What's happened (amber callout, kept short)
+    y = 58
+    pdf.set_fill_color(*amber_bg)
+    _box(pdf, L, y, CW, 22)
+    pdf.set_fill_color(*amber)
+    pdf.rect(L, y, 1.6, 22, "F")
+    pdf.set_xy(L + 6, y + 3.5)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(*amber_ink)
+    pdf.cell(CW - 10, 5, T(f"Security notice: {CCTV_CVE} (rated critical)"))
+    pdf.set_xy(L + 6, y + 10)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.multi_cell(CW - 12, 4.5, T("Attackers can take control of unpatched Hikvision cameras and recorders over the"
+                                   " internet, without a password. It's still being actively exploited."), align="L")
+    y += 22 + 7
+
+    gap = 4
+    cw3 = (CW - 2 * gap) / 3
+    cw2 = (CW - gap) / 2
+
+    # Is your system at risk? (3 cards)
+    y = heading("Is your system at risk?", y)
+    risks = [
+        ("Older Hikvision kit", "Cameras or recorders that haven't been updated in a while."),
+        ("Remote viewing", "You can view your cameras from outside the building."),
+        ("Not sure what you have", "Hikvision hardware is also sold under other brand names."),
+    ]
+    for i, (title, desc) in enumerate(risks):
+        x = L + i * (cw3 + gap)
+        pdf.set_fill_color(*light)
+        _box(pdf, x, y, cw3, 22)
+        pdf.set_xy(x + 4, y + 3.5)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.set_text_color(*purple)
+        pdf.multi_cell(cw3 - 8, 4.6, T(title), align="L")
+        pdf.set_xy(x + 4, pdf.get_y() + 1)
+        pdf.set_font("Helvetica", "", 8.2)
+        pdf.set_text_color(*grey)
+        pdf.multi_cell(cw3 - 8, 4, T(desc), align="L")
+    y += 22 + 7
+
+    # How we put it right (4 tick cards)
+    y = heading("Straightforward for us to put right", y)
+    fixes = [
+        ("Free CCTV check", "We find out exactly what you have and whether it's affected."),
+        ("Cameras & recorder secured", "Updated, hardened and set up properly."),
+        ("Network locked down", "Safe remote viewing that doesn't open a door to your business."),
+        ("Ongoing support", "One local team looking after it, so it stays protected."),
+    ]
+    for i, (title, desc) in enumerate(fixes):
+        col, row = i % 2, i // 2
+        x = L + col * (cw2 + gap)
+        yy = y + row * 22
+        pdf.set_fill_color(*light)
+        _box(pdf, x, yy, cw2, 18)
+        pdf.set_fill_color(*teal)
+        pdf.rect(x, yy, 1.6, 18, "F")
+        pdf.set_xy(x + 6, yy + 3.2)
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.set_text_color(*purple)
+        pdf.cell(cw2 - 10, 5, T(title))
+        pdf.set_xy(x + 6, yy + 9.2)
+        pdf.set_font("Helvetica", "", 8.2)
+        pdf.set_text_color(*grey)
+        pdf.multi_cell(cw2 - 10, 4, T(desc), align="L")
+    y += 2 * 22 + 5
+
+    # One partner for your whole setup (solid brand tiles)
+    y = heading("One partner for your whole setup", y)
+    services = [
+        ("CCTV & security", "Supplied, installed and supported"),
+        ("Business broadband", "Including second lines to keep CCTV separate"),
+        ("Network security", "Firewalls, Wi-Fi and secure remote access"),
+        ("Hosted phone systems", "Cloud phones on the same secure network"),
+    ]
+    tw = (CW - 3 * gap) / 4
+    for i, (title, desc) in enumerate(services):
+        x = L + i * (tw + gap)
+        pdf.set_fill_color(*purple)
+        _box(pdf, x, y, tw, 31)
+        pdf.set_fill_color(*teal)
+        pdf.ellipse(x + 4, y + 4.5, 3, 3, "F")
+        pdf.set_xy(x + 4, y + 9)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.set_text_color(255, 255, 255)
+        pdf.multi_cell(tw - 8, 4.4, T(title), align="L")
+        pdf.set_xy(x + 4, pdf.get_y() + 1)
+        pdf.set_font("Helvetica", "", 7.6)
+        pdf.set_text_color(190, 184, 230)
+        pdf.multi_cell(tw - 8, 3.6, T(desc), align="L")
+    y += 31 + 7
+
+    # Next steps
+    y = heading("Next steps", y)
+    nxt = [
+        ("Free 15-minute call", "Reply with a good time to speak."),
+        ("CCTV security check", "We review your system and network."),
+        ("Clear plan", "What needs doing, with no obligation."),
+    ]
+    for i, (title, desc) in enumerate(nxt):
+        x = L + i * (cw3 + gap)
+        pdf.set_fill_color(*light)
+        _box(pdf, x, y, cw3, 16)
+        pdf.set_xy(x + 4, y + 3)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.set_text_color(*purple)
+        pdf.cell(cw3 - 8, 4.5, T(f"{i + 1}. {title}"))
+        pdf.set_xy(x + 4, y + 8.5)
+        pdf.set_font("Helvetica", "", 8)
+        pdf.set_text_color(*grey)
+        pdf.multi_cell(cw3 - 8, 3.8, T(desc), align="L")
+    pdf.set_xy(L, 262)
+    pdf.set_font("Helvetica", "", 6.6)
+    pdf.set_text_color(140, 144, 160)
+    pdf.multi_cell(CW, 3.2, T(f"Sources: Hikvision security advisory and CISA alert ({CCTV_CVE}). Hikvision is a"
+                              " trademark of its owner; we are not affiliated with Hikvision."), align="L")
+
+    # Footer band
+    pdf.set_fill_color(*purple)
+    pdf.rect(0, 272, W, 25, "F")
+    pdf.set_fill_color(*teal)
+    pdf.rect(0, 272, W, 1.2, "F")
+    pdf.set_xy(L, 277)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(255, 255, 255)
+    contact_name = sender.get("name") or "Talk to our team"
+    pdf.cell(90, 5, T(contact_name + (f"  |  {sender['title']}" if sender.get("name") and sender.get("title") else "")))
+    pdf.set_xy(L, 283)
+    pdf.set_font("Helvetica", "", 8.5)
+    pdf.set_text_color(190, 184, 230)
+    pdf.cell(CW, 5, T("  |  ".join(x for x in (sender.get("phone"), sender.get("email"), sender.get("website")) if x)))
+    pdf.set_xy(L, 288.5)
+    pdf.set_font("Helvetica", "", 7.2)
+    pdf.cell(CW, 4, T(sender.get("address", "")))
+    out = pdf.output()
+    return bytes(out) if not isinstance(out, str) else out.encode("latin-1", errors="replace")
+
+
+def campaign_overview_pdf(lead: Optional[ScrapedLead], vertical_key: str) -> bytes:
+    """The PDF attached on the Zoho leads page: the CCTV notice, or the usual sector overview."""
+    if campaign_key() == "cctv":
+        return create_cctv_overview_pdf(lead)
+    return create_sector_overview_pdf(lead, vertical_key)
+
+
+def campaign_pdf_name(company: str, vertical_key: str) -> str:
+    part = draft_filename_part(company)
+    if campaign_key() == "cctv":
+        return f"{campaign()['pdf_prefix']}_{part}.pdf"
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", SECTOR_COPY.get(vertical_key, {}).get("sector_plural", "sector")).strip("_")
+    return f"SY_Communications_{slug}_overview_{part}.pdf"
 
 
 def create_sector_overview_pdf(lead: Optional[ScrapedLead], vertical_key: str) -> bytes:
@@ -3464,8 +3817,8 @@ def build_drafts_zip(items: List[Dict[str, Any]], attach_overview: bool) -> Tupl
                     SECTOR_COPY.get(item["vertical"], {}).get("sector_plural", "sector"),
                 ).strip("_")
                 attachments = [(
-                    f"SY_Communications_{sector_slug}_overview_{part}.pdf",
-                    create_sector_overview_pdf(lead, item["vertical"]),
+                    campaign_pdf_name(lead.company_name, item["vertical"]),
+                    campaign_overview_pdf(lead, item["vertical"]),
                 )]
             eml = build_eml_draft(item["to"], item["subject"], item["body"], attachments=attachments)
             zf.writestr(f"{written:02d}_{part}.eml", eml)
@@ -4036,7 +4389,15 @@ for _k, _v in {"stat_searches": 0, "stat_firms": 0, "stat_dossiers": 0}.items():
 
 hero_slot = st.empty()  # Filled at the end so the progress stepper reflects this run's actions
 MAX_BATCH = 25
-SENT_LOG = SentLog("GITHUB_CRM_LOG_PATH", "crm_sent_log.json", ".crm_sent_log.json")
+# One log per campaign. Surveys & outreach always uses the standard pitch log (it records survey sends there).
+_cur_view = st.session_state.get("w_view") or st.session_state.get("view") or st.query_params.get("view")
+_LOG_CK = "telecoms" if _cur_view == "survey" else campaign_key()
+SENT_LOG = SentLog(CAMPAIGNS[_LOG_CK]["log_secret"], CAMPAIGNS[_LOG_CK]["log_file"], CAMPAIGNS[_LOG_CK]["log_local"])
+if st.session_state.get("sent_log_campaign") != _LOG_CK:  # Campaign switched: load that campaign's log
+    st.session_state.pop("sent_log_data", None)
+    st.session_state["sent_log_campaign"] = _LOG_CK
+    st.session_state["sent_log_ver"] = st.session_state.get("sent_log_ver", 0) + 1
+    st.session_state["queue_editor_ver"] = st.session_state.get("queue_editor_ver", 0) + 1
 for _k, _v in {"opt_branded": True, "opt_attach": True, "opt_switch": True, "queue_editor_ver": 0, "sent_log_ver": 0}.items():
     st.session_state.setdefault(_k, _v)
 
@@ -5424,8 +5785,8 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
                 try:
                     att = []
                     if st.session_state["opt_attach"]:
-                        pdf = create_sector_overview_pdf(lead, item["vertical"])
-                        att = [ZOHO.upload_file(f"SY_Communications_overview_{draft_filename_part(lead.company_name)}.pdf", pdf)]
+                        pdf = campaign_overview_pdf(lead, item["vertical"])
+                        att = [ZOHO.upload_file(campaign_pdf_name(lead.company_name, item["vertical"]), pdf)]
                     ZOHO.send_mail(lead.crm_id, sender, to, "" if contact in ("Team", "there") else contact,
                                    item["subject"], _email_body_html(item["body"], item["subject"]), att)
                 except ZohoError as exc:
@@ -5437,13 +5798,19 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
             if new_status and not prepare_only:
                 fields["Lead_Status"] = new_status
             if prepare_only:
-                note = (f"Pitch prepared by {who} on {stamp} (not sent yet).\nTo: {to or 'no address'}\n"
+                note = (f"{'CCTV security notice' if campaign_key() == 'cctv' else 'Pitch'} prepared by {who} on {stamp} (not sent yet).\nTo: {to or 'no address'}\n"
                         f"Subject: {item['subject']}\n\n{item['body']}")
-                title = "Lead Revival: pitch ready to send"
+                title = f"Lead Revival: {campaign()['short']} ready to send"
             else:
-                note = (f"Emailed by {who} via Lead Revival on {stamp}.\nTo: {to}\nSubject: {item['subject']}\n"
-                        f"Pitch: {item['vertical']}" + (" (overview PDF attached)" if st.session_state["opt_attach"] else ""))
-                title = "Lead Revival: pitch emailed"
+                if campaign_key() == "cctv":
+                    note = (f"CCTV security notice ({CCTV_CVE}, Hikvision) emailed by {who} via Lead Revival on {stamp}."
+                            f"\nTo: {to}\nSubject: {item['subject']}"
+                            + ("\n(CCTV security guide PDF attached)" if st.session_state["opt_attach"] else ""))
+                    title = "Lead Revival: CCTV security notice emailed"
+                else:
+                    note = (f"Emailed by {who} via Lead Revival on {stamp}.\nTo: {to}\nSubject: {item['subject']}\n"
+                            f"Pitch: {item['vertical']}" + (" (overview PDF attached)" if st.session_state["opt_attach"] else ""))
+                    title = "Lead Revival: pitch emailed"
             if found:
                 note += "\nFilled in: " + ", ".join(f"{k} ({v})" for k, v in found.items())
             others = [e for e in lead.emails_found if e != to and e != (lead.crm_original or {}).get("Email")]
@@ -5460,6 +5827,11 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
                 ZOHO.add_note(lead.crm_id, title, note)
             except ZohoError as exc:
                 problems.append(f"{name}: note not added. {exc}")
+            if not prepare_only and campaign()["tag"]:
+                try:
+                    zoho_add_tag(lead.crm_id, campaign()["tag"])
+                except Exception as exc:
+                    problems.append(f"{name}: sent, but the '{campaign()['tag']}' tag wasn't added. {exc}")
             if not prepare_only:
                 sent_changes[cn] = dict(sent_record(item), via="zoho", status="Emailed via Zoho",
                                         from_address=sender.get("email") if sender else "")
@@ -5498,7 +5870,7 @@ def show_zoho_push_result(origin: str = "panel") -> None:
 
 def ensure_draft(item: Dict[str, Any]) -> None:
     """(Re)builds a firm's subject/body when first needed or when options/signature change."""
-    sig = (item["vertical"], st.session_state["opt_attach"], st.session_state["opt_switch"],
+    sig = (campaign_key(), item["vertical"], st.session_state["opt_attach"], st.session_state["opt_switch"],
            tuple(sorted(get_sender().items())),
            getattr(item["lead"], "contact_name", None), getattr(item["lead"], "contact_role", None))
     if item.get("sig") != sig or item.get("body") is None:
@@ -5537,6 +5909,22 @@ with st.sidebar:
         f'<div class="pe-brand"><div class="pe-logo">{icon("target", 22, 2.2)}</div>'
         f'<div><div class="n">{APP_NAME}</div><div class="s">{APP_TAGLINE}</div></div></div>'
     )
+    render_html('<div class="pe-side-h">Campaign</div>')
+    st.radio("Campaign", list(CAMPAIGNS), key="w_campaign", label_visibility="collapsed",
+             format_func=lambda k: CAMPAIGNS[k]["label"],
+             help="Each campaign has its own email, PDF, Zoho tag and sent log, so a lead already pitched can still"
+                  " be sent the CCTV security notice (once).")
+    if st.query_params.get("campaign", "telecoms") != campaign_key():
+        if campaign_key() == "telecoms":
+            st.query_params.pop("campaign", None)
+        else:
+            st.query_params["campaign"] = campaign_key()
+    if campaign_key() == "cctv":
+        render_html('<div style="font-size:.76rem;color:var(--muted);margin:-2px 0 8px 4px;line-height:1.45">'
+                    '📹 Emails explain the Hikvision CCTV issue and offer a free security check. Leads already'
+                    ' pitched are included; each lead gets this notice once. Applies to the Zoho leads page and its'
+                    ' activity; Surveys &amp; outreach is unchanged.</div>')
+    render_html('<div class="pe-side-h">Workspace</div>')
     # ---- Workspace switch (bookmarkable: ?view=calls) ----
     if CLEANSE_MODE:
         st.session_state["view"] = "prospect"
@@ -5805,7 +6193,9 @@ def render_call_page() -> None:
                     + "</div>"
                     f'<div class="pe-hook"><div class="h">Talking points</div><div class="t">{esc(cfg["primary_hook"])}</div>'
                     "<ul>" + "".join(f"<li>{esc(b)}</li>" for b in cfg["pitch_bullets"][:3])
-                    + "<li>BT's analogue lines switch off by January 2027, so now is the time to move</li></ul></div>"
+                    + ("<li>Hikvision CCTV security notice: offer a free 15-minute CCTV check, plus broadband,"
+                       " networking and phones</li></ul></div>" if campaign_key() == "cctv" else
+                       "<li>BT's analogue lines switch off by January 2027, so now is the time to move</li></ul></div>")
                 )
                 li_q = f"{(r.get('directors') or [r.get('contact', '')])[0]} {r.get('firm', '')}"
                 lb1, lb2 = st.columns(2)
@@ -6605,7 +6995,9 @@ with col_left:
             g3, _g4 = st.columns(2)
             with g3:
                 other_mode = st.selectbox(
-                    f"Already emailed by {OTHER_APP}", ["Leave out", "Include", "Only these"], key="f_other_app",
+                    f"Already emailed by {OTHER_APP}", ["Leave out", "Include", "Only these"],
+                    key="f_other_app" if campaign_key() == "telecoms" else f"f_other_app_{campaign_key()}",
+                    index=0 if campaign_key() == "telecoms" else 1,
                     help=f"Leads already emailed by the {OTHER_APP} app (from its log and Zoho). Leave out stops a lead"
                          f" getting both emails. Pick Only these to come back to them later; {OTHER_APP} sets them to"
                          " Attempted to Contact, so add that status above and load again.")
@@ -6623,6 +7015,8 @@ with col_left:
             wanted_sectors = set(st.session_state["f_sectors"])
 
             def _done(r: Dict[str, Any]) -> bool:
+                if campaign_key() == "cctv":  # Earlier pitches don't count: only this notice, or a firm 'no' on the call list
+                    return r["id"] in log_now or (calls_now.get(r["id"]) or {}).get("status") in CALL_DONE[1:]
                 return r["id"] in log_now or r["id"] in calls_now or bool(recently_researched(r["id"]))
 
             recs = [
@@ -6995,8 +7389,9 @@ with col_right:
                         "Attach sector overview", value=st.session_state["opt_attach"], key="w_opt_attach",
                         help="Adds a line to the email and attaches the branded PDF to drafts.")
                 with o2:
-                    st.session_state["opt_switch"] = st.toggle(
-                        "Mention Jan 2027 switch-off", value=st.session_state["opt_switch"], key="w_opt_switch")
+                    if campaign_key() != "cctv":  # The CCTV notice has its own fixed wording
+                        st.session_state["opt_switch"] = st.toggle(
+                            "Mention Jan 2027 switch-off", value=st.session_state["opt_switch"], key="w_opt_switch")
                 st.session_state["opt_branded"] = st.toggle(
                     "Branded email design", value=st.session_state["opt_branded"], key="w_opt_branded",
                     help="On: SY Communications header, feature tiles, switch-off callout and a demo button."
@@ -7029,8 +7424,8 @@ with col_right:
                 friendly = draft_filename_part(lead.company_name)
                 sector_slug = re.sub(r"[^A-Za-z0-9]+", "_", SECTOR_COPY.get(current_vert_name, {}).get("sector_plural", "sector")).strip("_")
 
-                overview_name = f"SY_Communications_{sector_slug}_overview_{friendly}.pdf"
-                overview_bytes = create_sector_overview_pdf(lead, current_vert_name) if attach_overview else None
+                overview_name = campaign_pdf_name(lead.company_name, current_vert_name)
+                overview_bytes = campaign_overview_pdf(lead, current_vert_name) if attach_overview else None
                 eml_bytes = build_eml_draft(
                     email_to, email_subject, edited_pitch,
                     attachments=[(overview_name, overview_bytes)] if overview_bytes else None,
