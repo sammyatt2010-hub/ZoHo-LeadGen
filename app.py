@@ -7641,12 +7641,19 @@ def render_zoho_send_panel(ready_sel: List[str], log_now: Dict[str, Any]) -> Non
         st.toggle("Prepare only: update Zoho and add the pitch as a note, but don't send", key="zs_prepare",
                   help="For when someone wants to check the pitch in Zoho first.")
         prepare_only = bool(st.session_state.get("zs_prepare"))
-        st.radio("Email to send", [SURVEY_KIND_PITCH, SURVEY_KIND_INTRO, SURVEY_KIND_FORM], key="zs_kind",
-                 horizontal=True, disabled=prepare_only,
-                 help="The survey is a short form (sites, users, handsets, numbers) that fills in the lead in Zoho."
-                      " Intro + survey: a short introduction with the overview PDF and the form, in one email.")
-        survey = st.session_state.get("zs_kind") in (SURVEY_KIND_FORM, SURVEY_KIND_INTRO) and not prepare_only
-        survey_intro = st.session_state.get("zs_kind") == SURVEY_KIND_INTRO
+        if campaign_key() == "cctv":  # The CCTV campaign only ever sends its notice, never a survey
+            render_html('<div style="font-size:.76rem;font-weight:600;color:var(--muted);text-transform:uppercase;'
+                        'letter-spacing:.06em;margin:4px 0 4px 0">Email to send</div>'
+                        '<div style="font-size:.9rem;color:var(--text);margin-bottom:8px">📹 CCTV security notice'
+                        ' (with the one-page summary PDF)</div>')
+            survey, survey_intro = False, False
+        else:
+            st.radio("Email to send", [SURVEY_KIND_PITCH, SURVEY_KIND_INTRO, SURVEY_KIND_FORM], key="zs_kind",
+                     horizontal=True, disabled=prepare_only,
+                     help="The survey is a short form (sites, users, handsets, numbers) that fills in the lead in Zoho."
+                          " Intro + survey: a short introduction with the overview PDF and the form, in one email.")
+            survey = st.session_state.get("zs_kind") in (SURVEY_KIND_FORM, SURVEY_KIND_INTRO) and not prepare_only
+            survey_intro = st.session_state.get("zs_kind") == SURVEY_KIND_INTRO
         if survey and not survey_form_url():
             st.warning("The survey form link isn't set up yet: add SURVEY_FORM_URL to this app's Secrets.")
             return
