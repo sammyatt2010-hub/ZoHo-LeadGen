@@ -2585,7 +2585,38 @@ CAMPAIGNS: Dict[str, Dict[str, Any]] = {
                 " how to protect their system, and how we can help with CCTV, broadband, networking and phones.",
         "pdf_prefix": "SY_Communications_CCTV_security",
     },
+    "broadband": {
+        "label": "🌐 Second broadband offer",
+        "short": "second broadband offer",
+        "tag": _early_secret("BB_OFFER_TAG", "Second Line Offer"),
+        "log_secret": "GITHUB_CRM_BB_LOG_PATH", "log_file": "crm_bb_offer_sent_log.json",
+        "log_local": ".crm_bb_offer_sent_log.json",
+        "hero": "Second broadband offer: 25% off a second line plus a free business-grade, fraud-monitored router,"
+                " so leads can keep their CCTV and most important systems on a separate network.",
+        "pdf_prefix": "SY_Communications_second_broadband_offer",
+    },
+    "combo": {
+        "label": "🛡 CCTV notice + broadband offer",
+        "short": "CCTV notice + broadband offer",
+        "tag": _early_secret("COMBO_TAG", "CCTV + Second Line Offer"),
+        "log_secret": "GITHUB_CRM_COMBO_LOG_PATH", "log_file": "crm_cctv_bb_sent_log.json",
+        "log_local": ".crm_cctv_bb_sent_log.json",
+        "hero": "CCTV security notice and second broadband offer in one email: the Hikvision issue, how we put it"
+                " right, and 25% off a second line with a free router.",
+        "pdf_prefix": "SY_Communications_CCTV_and_broadband",
+    },
 }
+SECURITY_CAMPAIGNS = ("cctv", "broadband", "combo")
+CAMPAIGN_HINTS = {
+    "cctv": "📹 Emails explain the Hikvision CCTV issue and offer a free security check.",
+    "broadband": "🌐 Emails offer 25% off a second broadband line and a free fraud-monitored router."
+                 " Tick 'Only leads sent the CCTV notice' below to send it as a follow-up.",
+    "combo": "🛡 One email: the CCTV notice plus the second broadband offer, with a two-page PDF.",
+}
+
+
+def is_security() -> bool:
+    return st.session_state.get("w_campaign") in SECURITY_CAMPAIGNS
 if "w_campaign" not in st.session_state:  # Bookmarkable: ?campaign=cctv
     st.session_state["w_campaign"] = st.query_params.get("campaign") if st.query_params.get("campaign") in CAMPAIGNS else "telecoms"
 
@@ -2646,6 +2677,75 @@ def build_cctv_pitch(lead: "ScrapedLead", vertical_key: str, include_attachment_
     return "\n\n".join(parts)
 
 
+BB_WHY_LINE = ("With the recent security concerns over CCTV, keeping your business data separate has never been more"
+               " important.")
+BB_OFFER_INTRO = "That's why we're offering new customers:"
+BB_COMBO_OFFER_INTRO = "And to keep your business data separate, we're offering new customers:"
+BB_OFFER = [
+    "25% off the monthly price of a second broadband line",
+    "A free business-grade, fraud-monitored router",
+]
+BB_BENEFITS_INTRO = "Peace of mind, built in:"
+BB_BENEFITS = [
+    "CCTV and smart devices on their own line",
+    "Business data and payments kept separate",
+    "A second connection to fall back on",
+    "One local team for broadband, network and phones",
+]
+BB_CTA = ("Shall we have a quick 10-minute chat about your second line? Just reply with a good time to call and we'll"
+          " take it from there.")
+COMBO_CTA = ("Can we book a free 15-minute CCTV security check? Just reply with a good time to call and we'll take you"
+             " through your second-line offer too.")
+OFFER_LIST_INTROS = (BB_OFFER_INTRO.lower(), BB_COMBO_OFFER_INTRO.lower())
+
+
+def _greeting_and_who(lead: "ScrapedLead", vertical_key: str) -> Tuple[str, str]:
+    config = VERTICAL_PRESETS.get(vertical_key, VERTICAL_PRESETS["General Business"])
+    sender = get_sender()
+    first_name, _ = infer_contact_name_and_role(lead, vertical_key)
+    greeting_name = first_name if first_name != config["fallback_greeting"] else "there"
+    who = f"I'm {sender['name']} from {SENDER_COMPANY}" if sender.get("name") else f"It's {SENDER_COMPANY} here"
+    return greeting_name, who
+
+
+def build_broadband_pitch(lead: "ScrapedLead", vertical_key: str, include_attachment_line: bool = True) -> str:
+    greeting_name, who = _greeting_and_who(lead, vertical_key)
+    parts = [
+        f"Hi {greeting_name},",
+        f"{who}. We know keeping a business secure can be a big job. With our experience, we keep it simple,"
+        " efficient and easy to manage.",
+        BB_WHY_LINE,
+        BB_OFFER_INTRO,
+        "\n".join(f"- {x}" for x in BB_OFFER),
+        BB_BENEFITS_INTRO,
+        "\n".join(f"- {x}" for x in BB_BENEFITS),
+    ]
+    if include_attachment_line:
+        parts.append("I've attached a one-page summary.")
+    parts += [BB_CTA, build_signature(get_sender()),
+              "P.S. If this isn't relevant, just reply \"no thanks\" and I won't get in touch again."]
+    return "\n\n".join(parts)
+
+
+def build_combo_pitch(lead: "ScrapedLead", vertical_key: str, include_attachment_line: bool = True) -> str:
+    greeting_name, who = _greeting_and_who(lead, vertical_key)
+    parts = [
+        f"Hi {greeting_name},",
+        f"{who}. We're contacting local businesses about a security issue affecting many Hikvision CCTV cameras"
+        " and recorders, including some sold under other brand names.",
+        CCTV_ALERT_LINE,
+        CCTV_FIX_INTRO,
+        "\n".join(f"- {x}" for x in CCTV_FIXES),
+        BB_COMBO_OFFER_INTRO,
+        "\n".join(f"- {x}" for x in BB_OFFER),
+    ]
+    if include_attachment_line:
+        parts.append("I've attached a two-page summary.")
+    parts += [COMBO_CTA, build_signature(get_sender()),
+              "P.S. If this isn't relevant, just reply \"no thanks\" and I won't get in touch again."]
+    return "\n\n".join(parts)
+
+
 def get_sender() -> Dict[str, str]:
     sender = dict(SENDER_DEFAULTS)
     sender.update({k: v for k, v in st.session_state.get("sender_profile", {}).items() if v})
@@ -2673,6 +2773,10 @@ def build_signature(sender: Dict[str, str]) -> str:
 def build_email_subject(lead: ScrapedLead, vertical_key: str) -> str:
     if campaign_key() == "cctv":
         return f"Security notice: is the CCTV at {lead_display_name(lead)} protected?"
+    if campaign_key() == "broadband":
+        return f"A second, secure broadband line for {lead_display_name(lead)}: 25% off"
+    if campaign_key() == "combo":
+        return f"Security notice: is the CCTV at {lead_display_name(lead)} protected? (+ a second-line offer)"
     copy = SECTOR_COPY.get(vertical_key, SECTOR_COPY["Estate & Lettings Agents"])
     crms = VERTICAL_PRESETS.get(vertical_key, VERTICAL_PRESETS["Estate & Lettings Agents"])["crms"]
     return copy["subject"].format(company=lead_display_name(lead), crm1=crms[0])
@@ -2686,6 +2790,10 @@ def build_email_pitch(
 ) -> str:
     if campaign_key() == "cctv":
         return build_cctv_pitch(lead, vertical_key, include_attachment_line)
+    if campaign_key() == "broadband":
+        return build_broadband_pitch(lead, vertical_key, include_attachment_line)
+    if campaign_key() == "combo":
+        return build_combo_pitch(lead, vertical_key, include_attachment_line)
     config = VERTICAL_PRESETS.get(vertical_key, VERTICAL_PRESETS["Estate & Lettings Agents"])
     copy = SECTOR_COPY.get(vertical_key, SECTOR_COPY["Estate & Lettings Agents"])
     sender = get_sender()
@@ -2777,6 +2885,24 @@ def _email_branded_html(body: str, subject: str = "") -> str:
             sig_lines += [l for l in block.split("\n") if l.strip()]
             continue
         lines = [l for l in block.split("\n") if l.strip()]
+        if lines and all(l.lstrip().startswith("- ") for l in lines) and prev_low in OFFER_LIST_INTROS:
+            items = [l.lstrip()[2:] for l in lines]  # The offer: big brand-colour tiles
+            tds = ""
+            for it in items[:2]:
+                big, _, rest_ = it.partition(" ")
+                if rest_.lower().startswith("off "):
+                    big, rest_ = big + " OFF", rest_[4:]
+                if it.lower().startswith("a free"):
+                    big, rest_ = "FREE", it[len("A free "):]
+                tds += (f'<td width="50%" valign="top" style="padding:5px">'
+                        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+                        f'<td bgcolor="{teal}" style="background:{teal};border-radius:8px;padding:16px 16px;{font}">'
+                        f'<div style="font-size:26px;font-weight:800;color:#ffffff;line-height:1.1">{e(big)}</div>'
+                        f'<div style="font-size:14px;font-weight:600;color:#ffffff;margin-top:6px;line-height:1.35">{e(rest_)}</div>'
+                        f'</td></tr></table></td>')
+            rows.append(f'<tr><td style="padding:0 31px 14px 31px"><table role="presentation" width="100%" '
+                        f'cellpadding="0" cellspacing="0" border="0"><tr>{tds}</tr></table></td></tr>')
+            continue
         if lines and all(l.lstrip().startswith("- ") for l in lines) and prev_low.startswith("one partner for"):
             items = [l.lstrip()[2:] for l in lines]  # Services: solid brand tiles, so they stand apart from the ticks
             cells = ""
@@ -2821,7 +2947,27 @@ def _email_branded_html(body: str, subject: str = "") -> str:
                 f'padding:14px 16px;{font};font-size:14px;line-height:1.55;color:#7a4b00">'
                 f'<strong style="color:#b45309">&#9200; BT switch-off: January 2027</strong><br>{e(block)}</td></tr></table></td></tr>')
             continue
-        if first in (CCTV_FIX_INTRO, CCTV_PARTNER_INTRO):
+        if first == BB_WHY_LINE:
+            rows.append(
+                f'<tr><td style="padding:2px 36px 18px 36px"><table role="presentation" width="100%" cellpadding="0" '
+                f'cellspacing="0" border="0"><tr><td style="background:#e6f7f5;border:1px solid #9edfd6;border-radius:8px;'
+                f'padding:14px 16px;{font};font-size:14px;line-height:1.55;color:#0f4f48">'
+                f'<strong style="color:{purple}">&#128274; Why it matters</strong><br>{e(block)}</td></tr></table></td></tr>')
+            continue
+        if low.startswith("shall we have a quick 10-minute chat about your second line"):
+            head, _, rest = first.partition("?")
+            href = (f"mailto:{sender.get('email', '')}?subject={quote('Second broadband line offer: ' + (subject or ''))}"
+                    f"&body={quote('Hi, I am interested in the second broadband line offer. A good time to call is: ')}")
+            rows.append(
+                f'<tr><td align="center" style="padding:8px 36px 6px 36px">'
+                f'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
+                f'<td align="center" bgcolor="{teal}" style="border-radius:8px">'
+                f'<a href="{e(href)}" style="display:inline-block;padding:13px 30px;{font};font-size:15px;font-weight:700;'
+                f'color:#ffffff;text-decoration:none;border-radius:8px">Claim my second-line offer &rarr;</a></td></tr></table></td></tr>')
+            if rest.strip():
+                rows.append(para(rest.strip(), "text-align:center;font-size:14px;color:#4b5563;padding-top:10px"))
+            continue
+        if first in (CCTV_FIX_INTRO, CCTV_PARTNER_INTRO, BB_OFFER_INTRO, BB_COMBO_OFFER_INTRO, BB_BENEFITS_INTRO):
             rows.append(para(block, f"font-weight:700;color:{purple};padding-bottom:8px"))
             continue
         if CCTV_CVE.lower() in low and "critical" in low:
@@ -2900,7 +3046,7 @@ def _email_branded_html(body: str, subject: str = "") -> str:
         f'<div style="{font};font-size:20px;font-weight:800;color:#ffffff;letter-spacing:.2px">'
         f'SY <span style="color:{teal}">Communications</span></div>'
         f'<div style="{font};font-size:12px;color:#c9c3ec;margin-top:3px">'
-        f'{"CCTV, broadband, networking &amp; business phones" if campaign_key() == "cctv" else "Business phones that work with your software"}</div>'
+        f'{"CCTV, broadband, networking &amp; business phones" if is_security() else "Business phones that work with your software"}</div>'
         f'</td></tr>'
         f'<tr><td height="4" bgcolor="{teal}" style="background:{teal};font-size:0;line-height:0">&nbsp;</td></tr>'
         f'<tr><td style="padding:28px 0 0 0;font-size:0;line-height:0">&nbsp;</td></tr>'
@@ -2980,7 +3126,7 @@ def _box(pdf: FPDF, x: float, y: float, w: float, h: float, style: str = "F", ra
         pdf.rect(x, y, w, h, style=style)
 
 
-def create_cctv_overview_pdf(lead: Optional[ScrapedLead]) -> bytes:
+def create_cctv_overview_pdf(lead: Optional[ScrapedLead], with_offer: bool = False) -> bytes:
     """One-page CCTV security notice: the Hikvision issue, how to protect a system, and how we help."""
     sender = get_sender()
     T = sanitize_pdf_text
@@ -3178,20 +3324,212 @@ def create_cctv_overview_pdf(lead: Optional[ScrapedLead]) -> bytes:
     pdf.set_xy(L, 288.5)
     pdf.set_font("Helvetica", "", 7.2)
     pdf.cell(CW, 4, T(sender.get("address", "")))
+    if with_offer:  # Combined campaign: page 2 is the second broadband offer
+        pdf.add_page()
+        _draw_broadband_page(pdf, lead)
+    out = pdf.output()
+    return bytes(out) if not isinstance(out, str) else out.encode("latin-1", errors="replace")
+
+
+def _sy_pdf_header(pdf: FPDF, title: str, lead: Optional[ScrapedLead]) -> None:
+    T = sanitize_pdf_text
+    purple, purple2, teal = BRAND_PURPLE, BRAND_PURPLE_2, BRAND_TEAL
+    W, L = 210, 14
+    pdf.set_fill_color(*purple)
+    pdf.rect(0, 0, W, 50, "F")
+    pdf.set_fill_color(*purple2)
+    pdf.rect(0, 46, W, 4, "F")
+    pdf.set_fill_color(*teal)
+    pdf.rect(0, 50, W, 1.2, "F")
+    pdf.ellipse(L, 13, 14, 14, "F")
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.set_xy(L, 17.5)
+    pdf.cell(14, 5, "SY", align="C")
+    pdf.set_xy(L + 18, 13)
+    pdf.set_font("Helvetica", "B", 17)
+    pdf.cell(100, 8, "SY Communications")
+    pdf.set_xy(L + 18, 21)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(190, 184, 230)
+    pdf.cell(100, 5, "CCTV, broadband, networking & business phones")
+    pdf.set_xy(L, 31)
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.set_text_color(255, 255, 255)
+    pdf.multi_cell(108, 6, T(title), align="L")
+    if lead:
+        pdf.set_fill_color(*purple2)
+        _box(pdf, 128, 11, 68, 26)
+        pdf.set_xy(132, 14)
+        pdf.set_font("Helvetica", "B", 6.5)
+        pdf.set_text_color(*teal)
+        pdf.cell(60, 4, "PREPARED FOR")
+        pdf.set_xy(132, 19)
+        pdf.set_font("Helvetica", "B", 10.5)
+        pdf.set_text_color(255, 255, 255)
+        pdf.multi_cell(61, 4.6, T(lead_display_name(lead)[:60]), align="L")
+        pdf.set_xy(132, 30.5)
+        pdf.set_font("Helvetica", "", 7.5)
+        pdf.set_text_color(190, 184, 230)
+        pdf.cell(60, 4, T(pd.Timestamp.now().strftime("%B %Y")))
+
+
+def _sy_pdf_footer(pdf: FPDF) -> None:
+    T = sanitize_pdf_text
+    sender = get_sender()
+    W, L, CW = 210, 14, 182
+    pdf.set_fill_color(*BRAND_PURPLE)
+    pdf.rect(0, 272, W, 25, "F")
+    pdf.set_fill_color(*BRAND_TEAL)
+    pdf.rect(0, 272, W, 1.2, "F")
+    pdf.set_xy(L, 277)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(255, 255, 255)
+    contact_name = sender.get("name") or "Talk to our team"
+    pdf.cell(90, 5, T(contact_name + (f"  |  {sender['title']}" if sender.get("name") and sender.get("title") else "")))
+    pdf.set_xy(L, 283)
+    pdf.set_font("Helvetica", "", 8.5)
+    pdf.set_text_color(190, 184, 230)
+    pdf.cell(CW, 5, T("  |  ".join(x for x in (sender.get("phone"), sender.get("email"), sender.get("website")) if x)))
+    pdf.set_xy(L, 288.5)
+    pdf.set_font("Helvetica", "", 7.2)
+    pdf.cell(CW, 4, T(sender.get("address", "")))
+
+
+def _draw_broadband_page(pdf: FPDF, lead: Optional[ScrapedLead]) -> None:
+    """One page: the second broadband line offer (25% off + free fraud-monitored router)."""
+    T = sanitize_pdf_text
+    purple, teal = BRAND_PURPLE, BRAND_TEAL
+    ink, grey, light = (30, 30, 46), (95, 100, 120), (244, 243, 250)
+    L, CW, gap = 14, 182, 4
+    cw3, cw2 = (CW - 2 * gap) / 3, (CW - gap) / 2
+    _sy_pdf_header(pdf, "A second, secure broadband line, at 25% off", lead)
+
+    def heading(text: str, yy: float) -> float:
+        pdf.set_xy(L, yy)
+        pdf.set_font("Helvetica", "B", 8)
+        pdf.set_text_color(*teal)
+        pdf.cell(CW, 4, text.upper())
+        pdf.set_draw_color(*teal)
+        pdf.set_line_width(0.5)
+        pdf.line(L, yy + 5.2, L + 10, yy + 5.2)
+        return yy + 8
+
+    y = 58
+    pdf.set_fill_color(230, 247, 245)
+    _box(pdf, L, y, CW, 22)
+    pdf.set_fill_color(*teal)
+    pdf.rect(L, y, 1.6, 22, "F")
+    pdf.set_xy(L + 6, y + 3.5)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(*purple)
+    pdf.cell(CW - 10, 5, "Why it matters")
+    pdf.set_xy(L + 6, y + 10)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(15, 79, 72)
+    pdf.multi_cell(CW - 12, 4.5, T("Keeping a business secure can be a big job. With the recent security concerns over"
+                                   " CCTV, keeping your business data separate has never been more important."), align="L")
+    y += 22 + 7
+
+    y = heading("The offer for new customers", y)
+    offers = [("25% OFF", "the monthly price of a second broadband line"),
+              ("FREE", "business-grade, fraud-monitored router")]
+    for i, (big, small) in enumerate(offers):
+        x = L + i * (cw2 + gap)
+        pdf.set_fill_color(*teal)
+        _box(pdf, x, y, cw2, 30, radius=3)
+        pdf.set_xy(x + 7, y + 5)
+        pdf.set_font("Helvetica", "B", 22)
+        pdf.set_text_color(255, 255, 255)
+        pdf.cell(cw2 - 14, 10, big)
+        pdf.set_xy(x + 7, y + 17)
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.multi_cell(cw2 - 14, 4.8, T(small), align="L")
+    y += 30 + 8
+
+    y = heading("Why a separate line", y)
+    whys = [("Contain the risk", "A compromised camera or device can't reach your business systems."),
+            ("Protect what matters", "Payments, files and phones on their own clean connection."),
+            ("Stay online", "A second connection to fall back on if the main line drops.")]
+    for i, (title, desc) in enumerate(whys):
+        x = L + i * (cw3 + gap)
+        pdf.set_fill_color(*light)
+        _box(pdf, x, y, cw3, 22)
+        pdf.set_fill_color(*teal)
+        pdf.rect(x, y, 1.6, 22, "F")
+        pdf.set_xy(x + 5, y + 3.5)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.set_text_color(*purple)
+        pdf.cell(cw3 - 8, 4.6, T(title))
+        pdf.set_xy(x + 5, y + 9)
+        pdf.set_font("Helvetica", "", 8.2)
+        pdf.set_text_color(*grey)
+        pdf.multi_cell(cw3 - 9, 4, T(desc), align="L")
+    y += 22 + 7
+
+    y = heading("What could go on the second line", y)
+    uses = ["CCTV & cameras", "Card machines & tills", "Guest Wi-Fi", "Alarms & devices"]
+    tw = (CW - 3 * gap) / 4
+    for i, u in enumerate(uses):
+        x = L + i * (tw + gap)
+        pdf.set_fill_color(*purple)
+        _box(pdf, x, y, tw, 16)
+        pdf.set_fill_color(*teal)
+        pdf.ellipse(x + 4, y + 6.5, 3, 3, "F")
+        pdf.set_xy(x + 9, y + 5.5)
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.set_text_color(255, 255, 255)
+        pdf.cell(tw - 11, 5, T(u))
+    y += 16 + 7
+
+    y = heading("Next steps", y)
+    nxt = [("10-minute call", "Reply with a good time to speak."),
+           ("We plan it with you", "What goes on which line, kept simple."),
+           ("Installed & supported", "One local team for it all.")]
+    for i, (title, desc) in enumerate(nxt):
+        x = L + i * (cw3 + gap)
+        pdf.set_fill_color(*light)
+        _box(pdf, x, y, cw3, 16)
+        pdf.set_xy(x + 4, y + 3)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.set_text_color(*purple)
+        pdf.cell(cw3 - 8, 4.5, T(f"{i + 1}. {title}"))
+        pdf.set_xy(x + 4, y + 8.5)
+        pdf.set_font("Helvetica", "", 8)
+        pdf.set_text_color(*grey)
+        pdf.multi_cell(cw3 - 8, 3.8, T(desc), align="L")
+    pdf.set_xy(L, 263)
+    pdf.set_font("Helvetica", "", 6.6)
+    pdf.set_text_color(140, 144, 160)
+    pdf.multi_cell(CW, 3.2, T("Offer for new customers, for a limited time. Subject to availability at your address;"
+                              " terms apply."), align="L")
+    _sy_pdf_footer(pdf)
+
+
+def create_broadband_offer_pdf(lead: Optional[ScrapedLead]) -> bytes:
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=False)
+    pdf.set_margins(14, 14, 14)
+    pdf.add_page()
+    _draw_broadband_page(pdf, lead)
     out = pdf.output()
     return bytes(out) if not isinstance(out, str) else out.encode("latin-1", errors="replace")
 
 
 def campaign_overview_pdf(lead: Optional[ScrapedLead], vertical_key: str) -> bytes:
-    """The PDF attached on the Zoho leads page: the CCTV notice, or the usual sector overview."""
+    """The PDF attached on the Zoho leads page: per campaign, or the usual sector overview."""
     if campaign_key() == "cctv":
         return create_cctv_overview_pdf(lead)
+    if campaign_key() == "broadband":
+        return create_broadband_offer_pdf(lead)
+    if campaign_key() == "combo":
+        return create_cctv_overview_pdf(lead, with_offer=True)
     return create_sector_overview_pdf(lead, vertical_key)
 
 
 def campaign_pdf_name(company: str, vertical_key: str) -> str:
     part = draft_filename_part(company)
-    if campaign_key() == "cctv":
+    if is_security():
         return f"{campaign()['pdf_prefix']}_{part}.pdf"
     slug = re.sub(r"[^A-Za-z0-9]+", "_", SECTOR_COPY.get(vertical_key, {}).get("sector_plural", "sector")).strip("_")
     return f"SY_Communications_{slug}_overview_{part}.pdf"
@@ -4456,6 +4794,17 @@ def other_app_contacted() -> Dict[str, str]:
             if any(str(n).strip().lower() == OTHER_TAG.lower() for n in names):
                 out.setdefault(str(rid), "")
     return out
+
+
+def cctv_notice_sent() -> Dict[str, Any]:
+    """Leads emailed the CCTV notice (its own log), for the broadband follow-up filter. Cached 5 minutes."""
+    cached = st.session_state.get("cctv_sent_cache")
+    if not cached or time.time() - cached[0] > 300:
+        c = CAMPAIGNS["cctv"]
+        data = SentLog(c["log_secret"], c["log_file"], c["log_local"]).load() or {}
+        cached = (time.time(), {str(k): v for k, v in data.items() if isinstance(v, dict)})
+        st.session_state["cctv_sent_cache"] = cached
+    return cached[1]
 
 
 def bump_queue_editor() -> None:
@@ -5798,11 +6147,18 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
             if new_status and not prepare_only:
                 fields["Lead_Status"] = new_status
             if prepare_only:
-                note = (f"{'CCTV security notice' if campaign_key() == 'cctv' else 'Pitch'} prepared by {who} on {stamp} (not sent yet).\nTo: {to or 'no address'}\n"
+                note = (f"{campaign()['short'].capitalize() if is_security() else 'Pitch'} prepared by {who} on {stamp} (not sent yet).\nTo: {to or 'no address'}\n"
                         f"Subject: {item['subject']}\n\n{item['body']}")
                 title = f"Lead Revival: {campaign()['short']} ready to send"
             else:
-                if campaign_key() == "cctv":
+                if campaign_key() in ("broadband", "combo"):
+                    note = (f"{campaign()['short'].capitalize()} emailed by {who} via Lead Revival on {stamp}"
+                            " (25% off a second broadband line + free business-grade, fraud-monitored router"
+                            + (f"; with the CCTV security notice, {CCTV_CVE})." if campaign_key() == "combo" else ").")
+                            + f"\nTo: {to}\nSubject: {item['subject']}"
+                            + ("\n(Summary PDF attached)" if st.session_state["opt_attach"] else ""))
+                    title = f"Lead Revival: {campaign()['short']} emailed"
+                elif campaign_key() == "cctv":
                     note = (f"CCTV security notice ({CCTV_CVE}, Hikvision) emailed by {who} via Lead Revival on {stamp}."
                             f"\nTo: {to}\nSubject: {item['subject']}"
                             + ("\n(CCTV security guide PDF attached)" if st.session_state["opt_attach"] else ""))
@@ -5913,17 +6269,17 @@ with st.sidebar:
     st.radio("Campaign", list(CAMPAIGNS), key="w_campaign", label_visibility="collapsed",
              format_func=lambda k: CAMPAIGNS[k]["label"],
              help="Each campaign has its own email, PDF, Zoho tag and sent log, so a lead already pitched can still"
-                  " be sent the CCTV security notice (once).")
+                  " be sent each campaign (once).")
     if st.query_params.get("campaign", "telecoms") != campaign_key():
         if campaign_key() == "telecoms":
             st.query_params.pop("campaign", None)
         else:
             st.query_params["campaign"] = campaign_key()
-    if campaign_key() == "cctv":
+    if is_security():
         render_html('<div style="font-size:.76rem;color:var(--muted);margin:-2px 0 8px 4px;line-height:1.45">'
-                    '📹 Emails explain the Hikvision CCTV issue and offer a free security check. Leads already'
-                    ' pitched are included; each lead gets this notice once. Applies to the Zoho leads page and its'
-                    ' activity; Surveys &amp; outreach is unchanged.</div>')
+                    + esc(CAMPAIGN_HINTS[campaign_key()])
+                    + ' Each lead gets it once. Applies to the Zoho leads page and its activity; Surveys &amp;'
+                    ' outreach is unchanged.</div>')
     render_html('<div class="pe-side-h">Workspace</div>')
     # ---- Workspace switch (bookmarkable: ?view=calls) ----
     if CLEANSE_MODE:
@@ -6193,7 +6549,11 @@ def render_call_page() -> None:
                     + "</div>"
                     f'<div class="pe-hook"><div class="h">Talking points</div><div class="t">{esc(cfg["primary_hook"])}</div>'
                     "<ul>" + "".join(f"<li>{esc(b)}</li>" for b in cfg["pitch_bullets"][:3])
-                    + ("<li>Hikvision CCTV security notice: offer a free 15-minute CCTV check, plus broadband,"
+                    + ("<li>Second broadband line: 25% off the monthly price + a free business-grade,"
+                       " fraud-monitored router</li></ul></div>" if campaign_key() == "broadband" else
+                       "<li>Hikvision CCTV notice + free CCTV check, and 25% off a second broadband line with a"
+                       " free router</li></ul></div>" if campaign_key() == "combo" else
+                       "<li>Hikvision CCTV security notice: offer a free 15-minute CCTV check, plus broadband,"
                        " networking and phones</li></ul></div>" if campaign_key() == "cctv" else
                        "<li>BT's analogue lines switch off by January 2027, so now is the time to move</li></ul></div>")
                 )
@@ -7010,12 +7370,20 @@ with col_left:
             with g2:
                 gaps_only = st.toggle("Only leads with gaps", value=False,
                                       help="Hide leads that already have an email, phone, website and name in Zoho.")
+            cctv_only, cctv_sent = False, {}
+            if campaign_key() == "broadband":
+                cctv_only = st.toggle("Only leads sent the CCTV notice", value=False, key="f_cctv_only",
+                                      help="Send the broadband offer as a follow-up to leads that had the 📹 CCTV"
+                                           " security notice (or the combined email isn't counted).")
+                if cctv_only:
+                    cctv_sent = cctv_notice_sent()
+                    st.caption(f"📹 {len(cctv_sent):,} {'lead has' if len(cctv_sent) == 1 else 'leads have'} had the CCTV notice.")
 
             wanted_areas = expand_areas(st.session_state["f_areas"])
             wanted_sectors = set(st.session_state["f_sectors"])
 
             def _done(r: Dict[str, Any]) -> bool:
-                if campaign_key() == "cctv":  # Earlier pitches don't count: only this notice, or a firm 'no' on the call list
+                if is_security():  # Earlier pitches don't count: only this notice, or a firm 'no' on the call list
                     return r["id"] in log_now or (calls_now.get(r["id"]) or {}).get("status") in CALL_DONE[1:]
                 return r["id"] in log_now or r["id"] in calls_now or bool(recently_researched(r["id"]))
 
@@ -7028,6 +7396,7 @@ with col_left:
                 and (not gaps_only or lead_gaps(r))
                 and (not hide_done or not _done(r))
                 and (other_mode == "Include" or ((r["id"] in other_sent) == (other_mode == "Only these")))
+                and (not cctv_only or r["id"] in cctv_sent)
             ]
             if order == ORDER_UPDATED:  # e.g. leads where someone has just added an email in Zoho
                 recs.sort(key=lambda r: r.get("Modified_Time") or "", reverse=True)
@@ -7389,7 +7758,7 @@ with col_right:
                         "Attach sector overview", value=st.session_state["opt_attach"], key="w_opt_attach",
                         help="Adds a line to the email and attaches the branded PDF to drafts.")
                 with o2:
-                    if campaign_key() != "cctv":  # The CCTV notice has its own fixed wording
+                    if not is_security():  # The security campaigns have their own fixed wording
                         st.session_state["opt_switch"] = st.toggle(
                             "Mention Jan 2027 switch-off", value=st.session_state["opt_switch"], key="w_opt_switch")
                 st.session_state["opt_branded"] = st.toggle(
@@ -7641,11 +8010,13 @@ def render_zoho_send_panel(ready_sel: List[str], log_now: Dict[str, Any]) -> Non
         st.toggle("Prepare only: update Zoho and add the pitch as a note, but don't send", key="zs_prepare",
                   help="For when someone wants to check the pitch in Zoho first.")
         prepare_only = bool(st.session_state.get("zs_prepare"))
-        if campaign_key() == "cctv":  # The CCTV campaign only ever sends its notice, never a survey
+        if is_security():  # The security campaigns only ever send their own email, never a survey
+            _what = {"cctv": "📹 CCTV security notice (with the one-page summary PDF)",
+                     "broadband": "🌐 Second broadband offer (with the one-page offer PDF)",
+                     "combo": "🛡 CCTV notice + broadband offer (with the two-page summary PDF)"}[campaign_key()]
             render_html('<div style="font-size:.76rem;font-weight:600;color:var(--muted);text-transform:uppercase;'
                         'letter-spacing:.06em;margin:4px 0 4px 0">Email to send</div>'
-                        '<div style="font-size:.9rem;color:var(--text);margin-bottom:8px">📹 CCTV security notice'
-                        ' (with the one-page summary PDF)</div>')
+                        f'<div style="font-size:.9rem;color:var(--text);margin-bottom:8px">{_what}</div>')
             survey, survey_intro = False, False
         else:
             st.radio("Email to send", [SURVEY_KIND_PITCH, SURVEY_KIND_INTRO, SURVEY_KIND_FORM], key="zs_kind",
