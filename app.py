@@ -2515,6 +2515,42 @@ NEW_KEYWORDS = {
     "Contact Centres & Customer Service": ("contact centre", "call centre", "telemarketing", "customer service"),
 }
 
+NEW_PRESETS["Nurseries & Childcare"] = {
+    "sic_codes": ["88910", "85100"],
+    "description": "Child day-care activities & pre-primary education",
+    "search_hint": "Nursery",
+    "crms": ["Famly", "Blossom", "Connect Childcare", "Parenta"],
+    "primary_hook": "Parent calls answered and logged, even when every member of staff is with the children",
+    "fallback_greeting": "Nursery Team",
+    "pitch_bullets": [
+        "Parent and enquiry calls answered, even at drop-off and pick-up",
+        "Missed calls flagged so no family looking for a place is lost",
+        "Call recording for safeguarding and complaints",
+        "CCTV, Wi-Fi and phones from one local team",
+    ],
+    "default_cta": "Let me know how many rooms and staff you have, and I'll send an indicative quote.",
+}
+NEW_COPY["Nurseries & Childcare"] = {
+    "sector_plural": "nurseries and childcare settings",
+    "subject": "Never miss a parent's call at {company}",
+    "pain": "Staff are with the children, not by the phone, so parent calls and new enquiries go unanswered, and families looking for a place ring the next setting.",
+    "cta": "Worth a quick 15-minute demo? Or just reply with how many rooms and staff you have, and I'll send an indicative quote.",
+    "challenges": [
+        ("Busy drop-off and pick-up", "The phone rings when every member of staff is with a child or a parent."),
+        ("Lost enquiries", "Families looking for a place ring the next nursery if nobody answers."),
+        ("Safeguarding records", "Calls about a child need a clear, dependable record."),
+    ],
+    "outcomes": [
+        ("Every parent call answered", "Calls ring the right rooms or the office, and overflow is handled."),
+        ("Missed-call recovery", "Missed calls flagged instantly, so no enquiry slips away."),
+        ("Call recording", "Recordings for safeguarding, complaints and training."),
+        ("One local team", "Phones, Wi-Fi and CCTV looked after together."),
+    ],
+}
+NEW_PLACE_RULES["Nurseries & Childcare"] = {
+    "types": {"preschool", "child_care_agency"},
+    "words": ("nursery", "nurseries", "pre-school", "preschool", "childcare", "day care", "montessori", "kindergarten"),
+}
 VERTICAL_PRESETS.update(NEW_PRESETS)
 SECTOR_PLACE_RULES.update(NEW_PLACE_RULES)
 SECTOR_COPY.update(NEW_COPY)
@@ -2628,7 +2664,19 @@ CAMPAIGN_HINTS = {
 
 
 def is_security() -> bool:
-    return st.session_state.get("w_campaign") in SECURITY_CAMPAIGNS
+    k = str(st.session_state.get("w_campaign") or "")
+    return k in SECURITY_CAMPAIGNS or k.startswith("x_")
+
+
+_CAMPAIGN_OVERRIDE: Dict[str, Any] = {}  # Set while previewing a News radar draft
+
+
+def active_custom() -> Dict[str, Any]:
+    """The News radar campaign in use (or being previewed), else {}."""
+    if _CAMPAIGN_OVERRIDE:
+        return _CAMPAIGN_OVERRIDE
+    c = campaign()
+    return c if c.get("custom") else {}
 if "w_campaign" not in st.session_state:  # Bookmarkable: ?campaign=cctv
     st.session_state["w_campaign"] = st.query_params.get("campaign") if st.query_params.get("campaign") in CAMPAIGNS else "telecoms"
 
@@ -2739,9 +2787,15 @@ NURSERY_WORDS = ("nursery", "nurseries", "childcare", "child care", "pre-school"
 
 
 def is_nursery_lead(rec: Dict[str, Any]) -> bool:
+    if rec.get("_sector") == "Nurseries & Childcare":
+        return True
     text = " ".join(str(rec.get(k) or "") for k in ("Company", "Industry", "Description", "Lead_Source",
                                                      "Website")).lower()
-    return any(w in text for w in NURSERY_WORDS)
+    for ff in ("garden nursery", "plant nursery", "plant nurseries", "tree nursery", "nursery stock",
+               "garden centre", "horticultur"):
+        if ff in text:
+            return False
+    return any(re.search(r"(?<![a-z])" + re.escape(w), text) for w in NURSERY_WORDS)
 
 
 def build_nursery_pitch(lead: "ScrapedLead", vertical_key: str, include_attachment_line: bool = True) -> str:
@@ -2760,6 +2814,167 @@ def build_nursery_pitch(lead: "ScrapedLead", vertical_key: str, include_attachme
     parts += [NURSERY_CTA, build_signature(get_sender()),
               "P.S. If this isn't relevant, just reply \"no thanks\" and I won't get in touch again."]
     return "\n\n".join(parts)
+
+
+def lead_matches_words(rec: Dict[str, Any], words: List[str]) -> bool:
+    """True if the lead's company name, industry or description mentions any of these words."""
+    text = " ".join(str(rec.get(k) or "") for k in ("Company", "Industry", "Description", "Lead_Source")).lower()
+    return any(re.search(r"(?<![a-z])" + re.escape(w.strip().lower()), text) for w in words if w.strip())
+
+
+def _custom_text(c: Dict[str, Any], key: str, company: str = "") -> str:
+    return str(c.get(key) or "").replace("{company}", company).strip()
+
+
+def build_custom_pitch(lead: "ScrapedLead", vertical_key: str, include_attachment_line: bool = True,
+                       c: Optional[Dict[str, Any]] = None) -> str:
+    """A campaign made on the News radar: same house style as the CCTV and broadband emails."""
+    c = c or active_custom()
+    greeting_name, who = _greeting_and_who(lead, vertical_key)
+    company = lead_display_name(lead)
+    parts = [f"Hi {greeting_name},", f"{who}. {_custom_text(c, 'intro', company)}", _custom_text(c, "why_text")]
+    for intro_key, list_key in (("list1_intro", "list1"), ("list2_intro", "list2")):
+        items = [str(x).replace("{company}", company).strip() for x in (c.get(list_key) or []) if str(x).strip()]
+        if items:
+            parts.append(_custom_text(c, intro_key))
+            parts.append("\n".join(f"- {x}" for x in items))
+    if include_attachment_line:
+        parts.append("I've attached a one-page summary.")
+    parts.append(f"{_custom_text(c, 'cta_question', company)} {_custom_text(c, 'cta_rest', company)}".strip())
+    parts += [build_signature(get_sender()),
+              "P.S. If this isn't relevant, just reply \"no thanks\" and I won't get in touch again."]
+    return "\n\n".join(p for p in parts if p.strip())
+
+
+def create_custom_pdf(lead: Optional[ScrapedLead], c: Optional[Dict[str, Any]] = None) -> bytes:
+    """One page for a News radar campaign, laid out like the CCTV and nursery summaries."""
+    c = c or active_custom()
+    T = sanitize_pdf_text
+    purple, teal = BRAND_PURPLE, BRAND_TEAL
+    grey, light = (95, 100, 120), (244, 243, 250)
+    L, CW, gap = 14, 182, 4
+    cw3, cw2, cw4 = (CW - 2 * gap) / 3, (CW - gap) / 2, (CW - 3 * gap) / 4
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=False)
+    pdf.set_margins(14, 14, 14)
+    pdf.add_page()
+    _sy_pdf_header(pdf, (c.get("pdf_title") or c.get("name") or "")[:60], lead)
+
+    def lines_needed(text: str, w: float, size: float, bold: bool = False) -> int:
+        pdf.set_font("Helvetica", "B" if bold else "", size)
+        try:
+            return max(1, len(pdf.multi_cell(w, 4, T(text), dry_run=True, output="LINES")))
+        except TypeError:
+            return max(1, int(pdf.get_string_width(T(text)) / max(w, 1)) + 1)
+
+    def heading(text: str, yy: float) -> float:
+        pdf.set_xy(L, yy)
+        pdf.set_font("Helvetica", "B", 8)
+        pdf.set_text_color(*teal)
+        pdf.cell(CW, 4, T(text.rstrip(":").upper()))
+        pdf.set_draw_color(*teal)
+        pdf.set_line_width(0.5)
+        pdf.line(L, yy + 5.2, L + 10, yy + 5.2)
+        return yy + 8
+
+    # Why it matters
+    y = 58
+    why = c.get("why_text") or ""
+    h = 13 + 4.5 * lines_needed(why, CW - 12, 9)
+    pdf.set_fill_color(230, 247, 245)
+    _box(pdf, L, y, CW, h)
+    pdf.set_fill_color(*teal)
+    pdf.rect(L, y, 1.6, h, "F")
+    pdf.set_xy(L + 6, y + 3.5)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(*purple)
+    pdf.cell(CW - 10, 5, T(c.get("why_title") or "Why it matters"))
+    pdf.set_xy(L + 6, y + 10)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(15, 79, 72)
+    pdf.multi_cell(CW - 12, 4.5, T(why), align="L")
+    y += h + 7
+
+    # Key points (3 cards)
+    points = [p for p in (c.get("pdf_points") or []) if isinstance(p, dict) and p.get("title")][:3]
+    if points:
+        y = heading(c.get("pdf_points_intro") or "What it means for you", y)
+        ch = 9 + max(lines_needed(p.get("text") or "", cw3 - 9, 8.2) for p in points) * 4 + \
+            (lines_needed(max((p["title"] for p in points), key=len), cw3 - 8, 9.6, True) - 1) * 4.5
+        for i, p in enumerate(points):
+            x = L + i * (cw3 + gap)
+            pdf.set_fill_color(*light)
+            _box(pdf, x, y, cw3, ch)
+            pdf.set_fill_color(*teal)
+            pdf.rect(x, y, 1.6, ch, "F")
+            pdf.set_xy(x + 5, y + 3.2)
+            pdf.set_font("Helvetica", "B", 9.6)
+            pdf.set_text_color(*purple)
+            pdf.multi_cell(cw3 - 8, 4.5, T(p["title"]), align="L")
+            pdf.set_xy(x + 5, pdf.get_y() + 0.8)
+            pdf.set_font("Helvetica", "", 8.2)
+            pdf.set_text_color(*grey)
+            pdf.multi_cell(cw3 - 9, 4, T(p.get("text") or ""), align="L")
+        y += ch + 7
+
+    # List 1: tick cards (2 x 2)
+    l1 = [str(x) for x in (c.get("list1") or []) if str(x).strip()][:4]
+    if l1:
+        y = heading(c.get("list1_intro") or "What we offer", y)
+        for i, item in enumerate(l1):
+            x = L + (i % 2) * (cw2 + gap)
+            yy = y + (i // 2) * 15
+            pdf.set_fill_color(*light)
+            _box(pdf, x, yy, cw2, 12)
+            pdf.set_fill_color(*teal)
+            pdf.rect(x, yy, 1.6, 12, "F")
+            pdf.set_xy(x + 6, yy + 3.6)
+            pdf.set_font("Helvetica", "B", 9.6)
+            pdf.set_text_color(*purple)
+            pdf.cell(cw2 - 10, 5, T(item))
+        y += ((len(l1) + 1) // 2) * 15 + 4
+
+    # List 2: navy tiles
+    l2 = [str(x) for x in (c.get("list2") or []) if str(x).strip()][:4]
+    if l2:
+        y = heading(c.get("list2_intro") or "Set up the right way", y)
+        for i, item in enumerate(l2):
+            x = L + i * (cw4 + gap)
+            pdf.set_fill_color(*purple)
+            _box(pdf, x, y, cw4, 20)
+            pdf.set_fill_color(*teal)
+            pdf.ellipse(x + 4, y + 4.5, 3, 3, "F")
+            pdf.set_xy(x + 4, y + 9)
+            pdf.set_font("Helvetica", "B", 9)
+            pdf.set_text_color(255, 255, 255)
+            pdf.multi_cell(cw4 - 8, 4.2, T(item), align="L")
+        y += 20 + 7
+
+    # Next steps
+    y = min(y, 236)
+    y = heading("Next steps", y)
+    for i, (t, d) in enumerate([("Quick call", "Reply with a good time to speak."),
+                                ("We review it with you", "What you have and what you need."),
+                                ("Clear plan & quote", "No obligation, no jargon.")]):
+        x = L + i * (cw3 + gap)
+        pdf.set_fill_color(*light)
+        _box(pdf, x, y, cw3, 16)
+        pdf.set_xy(x + 4, y + 3)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.set_text_color(*purple)
+        pdf.cell(cw3 - 8, 4.5, T(f"{i + 1}. {t}"))
+        pdf.set_xy(x + 4, y + 8.5)
+        pdf.set_font("Helvetica", "", 8)
+        pdf.set_text_color(*grey)
+        pdf.multi_cell(cw3 - 8, 3.8, T(d), align="L")
+    if c.get("source_note"):
+        pdf.set_xy(L, 264)
+        pdf.set_font("Helvetica", "", 6.6)
+        pdf.set_text_color(140, 144, 160)
+        pdf.multi_cell(CW, 3.2, T("Source: " + str(c["source_note"])), align="L")
+    _sy_pdf_footer(pdf)
+    out = pdf.output()
+    return bytes(out) if not isinstance(out, str) else out.encode("latin-1", errors="replace")
 
 
 def _greeting_and_who(lead: "ScrapedLead", vertical_key: str) -> Tuple[str, str]:
@@ -2834,6 +3049,8 @@ def build_signature(sender: Dict[str, str]) -> str:
 
 
 def build_email_subject(lead: ScrapedLead, vertical_key: str) -> str:
+    if active_custom():
+        return _custom_text(active_custom(), "subject", lead_display_name(lead))
     if campaign_key() == "cctv":
         return f"Security notice: is the CCTV at {lead_display_name(lead)} protected?"
     if campaign_key() == "broadband":
@@ -2853,6 +3070,8 @@ def build_email_pitch(
     include_attachment_line: bool = True,
     include_switchover: bool = True,
 ) -> str:
+    if active_custom():
+        return build_custom_pitch(lead, vertical_key, include_attachment_line)
     if campaign_key() == "cctv":
         return build_cctv_pitch(lead, vertical_key, include_attachment_line)
     if campaign_key() == "broadband":
@@ -2939,6 +3158,7 @@ def _email_branded_html(body: str, subject: str = "") -> str:
                 f"{inner}</td></tr>")
 
     _last = ""
+    _cc = active_custom()
     for block in blocks:
         if not block.strip():
             continue
@@ -2970,8 +3190,9 @@ def _email_branded_html(body: str, subject: str = "") -> str:
             rows.append(f'<tr><td style="padding:0 31px 14px 31px"><table role="presentation" width="100%" '
                         f'cellpadding="0" cellspacing="0" border="0"><tr>{tds}</tr></table></td></tr>')
             continue
-        if lines and all(l.lstrip().startswith("- ") for l in lines) and prev_low.startswith(("one partner for",
-                                                                                              "set up the right way")):
+        if lines and all(l.lstrip().startswith("- ") for l in lines) and (
+                prev_low.startswith(("one partner for", "set up the right way"))
+                or (_cc and prev_low and prev_low == (_cc.get("list2_intro") or "").strip().lower())):
             items = [l.lstrip()[2:] for l in lines]  # Services: solid brand tiles, so they stand apart from the ticks
             cells = ""
             for i in range(0, len(items), 2):
@@ -3014,6 +3235,32 @@ def _email_branded_html(body: str, subject: str = "") -> str:
                 f'cellspacing="0" border="0"><tr><td style="background:#fff7e8;border:1px solid #f5c26b;border-radius:8px;'
                 f'padding:14px 16px;{font};font-size:14px;line-height:1.55;color:#7a4b00">'
                 f'<strong style="color:#b45309">&#9200; BT switch-off: January 2027</strong><br>{e(block)}</td></tr></table></td></tr>')
+            continue
+        if _cc and _cc.get("why_text") and first == _cc["why_text"].strip():
+            rows.append(
+                f'<tr><td style="padding:2px 36px 18px 36px"><table role="presentation" width="100%" cellpadding="0" '
+                f'cellspacing="0" border="0"><tr><td style="background:#e6f7f5;border:1px solid #9edfd6;border-radius:8px;'
+                f'padding:14px 16px;{font};font-size:14px;line-height:1.55;color:#0f4f48">'
+                f'<strong style="color:{purple}">{e(_cc.get("why_title") or "Why it matters")}</strong><br>{e(block)}'
+                f'</td></tr></table></td></tr>')
+            continue
+        if _cc and _cc.get("cta_question") and first.startswith(_cc["cta_question"].split("{company}")[0].strip()):
+            rest = first[len(_cc["cta_question"]):].strip() if first.startswith(_cc["cta_question"]) else \
+                first.partition("?")[2].strip()
+            href = (f"mailto:{sender.get('email', '')}?subject={quote('Re: ' + (subject or _cc.get('name') or ''))}"
+                    f"&body={quote('Hi, please get in touch. A good time to call is: ')}")
+            rows.append(
+                f'<tr><td align="center" style="padding:8px 36px 6px 36px">'
+                f'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
+                f'<td align="center" bgcolor="{teal}" style="border-radius:8px">'
+                f'<a href="{e(href)}" style="display:inline-block;padding:13px 30px;{font};font-size:15px;font-weight:700;'
+                f'color:#ffffff;text-decoration:none;border-radius:8px">{e(_cc.get("button") or "Get in touch")} &rarr;</a>'
+                f'</td></tr></table></td></tr>')
+            if rest:
+                rows.append(para(rest, "text-align:center;font-size:14px;color:#4b5563;padding-top:10px"))
+            continue
+        if _cc and first in ((_cc.get("list1_intro") or "").strip(), (_cc.get("list2_intro") or "").strip()):
+            rows.append(para(block, f"font-weight:700;color:{purple};padding-bottom:8px"))
             continue
         if first == NURSERY_CHANGE_LINE:
             rows.append(
@@ -3135,7 +3382,7 @@ def _email_branded_html(body: str, subject: str = "") -> str:
         f'<div style="{font};font-size:20px;font-weight:800;color:#ffffff;letter-spacing:.2px">'
         f'SY <span style="color:{teal}">Communications</span></div>'
         f'<div style="{font};font-size:12px;color:#c9c3ec;margin-top:3px">'
-        f'{"CCTV, broadband, networking &amp; business phones" if is_security() else "Business phones that work with your software"}</div>'
+        f'{"CCTV, broadband, networking &amp; business phones" if is_security() or active_custom() else "Business phones that work with your software"}</div>'
         f'</td></tr>'
         f'<tr><td height="4" bgcolor="{teal}" style="background:{teal};font-size:0;line-height:0">&nbsp;</td></tr>'
         f'<tr><td style="padding:28px 0 0 0;font-size:0;line-height:0">&nbsp;</td></tr>'
@@ -3726,6 +3973,8 @@ def create_broadband_offer_pdf(lead: Optional[ScrapedLead]) -> bytes:
 
 def campaign_overview_pdf(lead: Optional[ScrapedLead], vertical_key: str) -> bytes:
     """The PDF attached on the Zoho leads page: per campaign, or the usual sector overview."""
+    if active_custom():
+        return create_custom_pdf(lead)
     if campaign_key() == "cctv":
         return create_cctv_overview_pdf(lead)
     if campaign_key() == "broadband":
@@ -4654,13 +4903,19 @@ SECTOR_KEYWORDS = {
     "General Medical Clinics": ("clinic", "medical", "surgery", "health", "physio", "doctor", "gp "),
 }
 SECTOR_KEYWORDS = {**NEW_KEYWORDS, **SECTOR_KEYWORDS}  # Specific sectors are checked first
+SECTOR_KEYWORDS = {"Nurseries & Childcare": ("day nursery", "nursery school", "nurseries", " nursery", "childcare",
+                                             "child care", "pre-school", "preschool", "pre school", "day care",
+                                             "daycare", "montessori", "kindergarten", "early years", "playgroup",
+                                             "creche", "crèche", "childminder", "out of school club",
+                                             "after school club"),
+                   **SECTOR_KEYWORDS}  # Checked before "care services" etc.
 
 
 # Companies House SIC code prefixes for each pitch
 SIC_SECTOR_PREFIXES = {
     "683": "Estate & Lettings Agents", "8623": "Dental Practices", "691": "Solicitors & Legal Practices",
     "692": "Accountants & Auditors", "8621": "General Medical Clinics", "8622": "General Medical Clinics",
-    "869": "General Medical Clinics",
+    "869": "General Medical Clinics", "8891": "Nurseries & Childcare", "8510": "Nurseries & Childcare",
 }
 
 
@@ -4681,7 +4936,9 @@ def sector_from_place_types(types: List[str]) -> Optional[str]:
 
 
 # Phrases that contain a sector word but mean something else ("health & safety" is not a clinic)
-SECTOR_FALSE_FRIENDS = ("health and safety", "health & safety", "health&safety", "health + safety", "tree surgery",
+SECTOR_FALSE_FRIENDS = ("garden nursery", "plant nursery", "plant nurseries", "tree nursery", "nursery stock",
+                        "garden centre", "nursing home",
+                        "health and safety", "health & safety", "health&safety", "health + safety", "tree surgery",
                         "tree surgeon", "law enforcement", "property maintenance", "fire safety")
 
 
@@ -4937,6 +5194,64 @@ for _k, _v in {"stat_searches": 0, "stat_firms": 0, "stat_dossiers": 0}.items():
 
 hero_slot = st.empty()  # Filled at the end so the progress stepper reflects this run's actions
 MAX_BATCH = 25
+# ---------- Campaigns made from the news (📰 News radar): drafted with Gemini, approved by a person ----------
+CUSTOM_STORE = SentLog("GITHUB_CRM_CUSTOM_CAMPAIGNS_PATH", "crm_custom_campaigns.json", ".crm_custom_campaigns.json")
+
+
+def get_custom_campaigns(force: bool = False) -> Dict[str, Dict[str, Any]]:
+    """{id: campaign} from the shared repo. Cached 5 minutes; saving refreshes it."""
+    cached = st.session_state.get("custom_campaigns_cache")
+    if force or not cached or time.time() - cached[0] > 300:
+        try:
+            data = CUSTOM_STORE.load() or {}
+        except Exception:
+            data = {}
+        cached = (time.time(), {str(k): v for k, v in data.items() if isinstance(v, dict)})
+        st.session_state["custom_campaigns_cache"] = cached
+    return cached[1]
+
+
+def save_custom_campaign(cid: str, rec: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Saves (or deletes, with None) one campaign. Returns an error message, or None."""
+    try:
+        data = CUSTOM_STORE.apply({cid: rec}, f"Lead Revival: campaign '{(rec or {}).get('name', cid)}' saved")
+        st.session_state["custom_campaigns_cache"] = (
+            time.time(), {str(k): v for k, v in (data or {}).items() if isinstance(v, dict)})
+        return None
+    except Exception as exc:
+        cache = dict(get_custom_campaigns())
+        if rec is None:
+            cache.pop(cid, None)
+        else:
+            cache[cid] = rec
+        st.session_state["custom_campaigns_cache"] = (time.time(), cache)
+        return (str(exc) if isinstance(exc, RuntimeError) else "Couldn't save to GitHub.") + " Kept for this session only."
+
+
+def custom_campaign_entry(cid: str, c: Dict[str, Any]) -> Dict[str, Any]:
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", c.get("name") or cid).strip("_")[:40] or cid
+    why = (c.get("why_text") or "").split(". ")[0].strip()
+    return dict(c, **{
+        "label": f"{c.get('emoji') or '✨'} {c.get('name') or 'News campaign'}",
+        "short": c.get("name") or "news campaign",
+        "tag": (c.get("tag") or c.get("name") or "News campaign")[:25],
+        "log_secret": "", "log_file": f"crm_campaign_{cid}_sent_log.json", "log_local": f".crm_campaign_{cid}_sent_log.json",
+        "hero": f"{c.get('name') or 'News campaign'}: {why}".rstrip(".") + ".",
+        "pdf_prefix": f"SY_Communications_{slug}",
+        "custom": True, "id": cid,
+    })
+
+
+for _cid, _c in get_custom_campaigns().items():
+    if _c.get("status") == "live":
+        CAMPAIGNS[f"x_{_cid}"] = custom_campaign_entry(_cid, _c)
+if not st.session_state.get("_campaign_qp_checked"):  # A bookmarked ?campaign=x_... link
+    st.session_state["_campaign_qp_checked"] = True
+    if st.query_params.get("campaign") in CAMPAIGNS:
+        st.session_state["w_campaign"] = st.query_params.get("campaign")
+if st.session_state.get("w_campaign") not in CAMPAIGNS:  # e.g. a news campaign that has since been retired
+    st.session_state["w_campaign"] = "telecoms"
+
 # One log per campaign. Surveys & outreach always uses the standard pitch log (it records survey sends there).
 _cur_view = st.session_state.get("w_view") or st.session_state.get("view") or st.query_params.get("view")
 _LOG_CK = "telecoms" if _cur_view == "survey" else campaign_key()
@@ -6361,7 +6676,14 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
                         f"Subject: {item['subject']}\n\n{item['body']}")
                 title = f"Lead Revival: {campaign()['short']} ready to send"
             else:
-                if campaign_key() in ("broadband", "combo"):
+                if active_custom():
+                    _ac = active_custom()
+                    note = (f"News campaign '{_ac.get('name')}' emailed by {who} via Lead Revival on {stamp}."
+                            + (f"\nBased on: {_ac.get('source_title')} ({_ac.get('source_url')})" if _ac.get("source_title") else "")
+                            + f"\nTo: {to}\nSubject: {item['subject']}"
+                            + ("\n(Summary PDF attached)" if st.session_state["opt_attach"] else ""))
+                    title = f"Lead Revival: {_ac.get('name')} emailed"
+                elif campaign_key() in ("broadband", "combo"):
                     note = (f"{campaign()['short'].capitalize()} emailed by {who} via Lead Revival on {stamp}"
                             " (25% off a second broadband line + free business-grade, fraud-monitored router"
                             + (f"; with the CCTV security notice, {CCTV_CVE})." if campaign_key() == "combo" else ").")
@@ -6492,7 +6814,9 @@ with st.sidebar:
             st.query_params["campaign"] = campaign_key()
     if is_security():
         render_html('<div style="font-size:.76rem;color:var(--muted);margin:-2px 0 8px 4px;line-height:1.45">'
-                    + esc(CAMPAIGN_HINTS[campaign_key()])
+                    + esc(CAMPAIGN_HINTS.get(campaign_key()) or (
+                        f"{campaign()['label']}: a News radar campaign"
+                        + (f" based on \"{campaign().get('source_title')}\"." if campaign().get("source_title") else ".")))
                     + ' Each lead gets it once. Applies to the Zoho leads page and its activity; Surveys &amp;'
                     ' outreach is unchanged.</div>')
     render_html('<div class="pe-side-h">Workspace</div>')
@@ -6500,9 +6824,10 @@ with st.sidebar:
     if CLEANSE_MODE:
         st.session_state["view"] = "prospect"
     if "view" not in st.session_state:
-        st.session_state["view"] = st.query_params.get("view") if st.query_params.get("view") in ("calls", "activity", "survey") else "prospect"
+        st.session_state["view"] = st.query_params.get("view") if st.query_params.get("view") in ("calls", "activity", "survey", "news") else "prospect"
     _n_to_call = len(call_queue(get_call_list()))
-    _views = {"prospect": "🗂  Zoho leads", "calls": "📞  Call list", "survey": "📋  Surveys & outreach", "activity": "📊  Activity"}
+    _views = {"prospect": "🗂  Zoho leads", "calls": "📞  Call list", "survey": "📋  Surveys & outreach",
+              "news": "📰  News radar", "activity": "📊  Activity"}
     if st.session_state["view"] not in _views:
         st.session_state["view"] = "prospect"
     if not CLEANSE_MODE:  # Data-cleanse logins only work Zoho leads
@@ -6764,7 +7089,9 @@ def render_call_page() -> None:
                     + "</div>"
                     f'<div class="pe-hook"><div class="h">Talking points</div><div class="t">{esc(cfg["primary_hook"])}</div>'
                     "<ul>" + "".join(f"<li>{esc(b)}</li>" for b in cfg["pitch_bullets"][:3])
-                    + ("<li>Nursery CCTV: new early years guidance (not compulsory); offer a free site survey and a"
+                    + (f"<li>{esc(active_custom().get('talking_point') or active_custom().get('name') or '')}</li></ul></div>"
+                       if active_custom() else
+                       "<li>Nursery CCTV: new early years guidance (not compulsory); offer a free site survey and a"
                        " simple, fixed-price package</li></ul></div>" if campaign_key() == "nursery" else
                        "<li>Second broadband line: 25% off the monthly price + a free business-grade,"
                        " fraud-monitored router</li></ul></div>" if campaign_key() == "broadband" else
@@ -7150,6 +7477,791 @@ if st.session_state.get("view") == "activity":
     )
     st.stop()
 
+# ------------------------------------------------------------------
+# 🔎 FIND NEW FIRMS: Companies House by sector + area → new Zoho leads → enrich here
+# ------------------------------------------------------------------
+def campaign_target_sector() -> Optional[str]:
+    """The sector a campaign is aimed at, if any (used to pre-fill 'Find new firms')."""
+    if campaign_key() == "nursery":
+        return "Nurseries & Childcare"
+    c = campaign()
+    if c.get("custom") and c.get("ch_sector") in VERTICAL_PRESETS:
+        return c["ch_sector"]
+    return None
+
+
+def ch_find_firms(ch_key: str, sic_codes: List[str], location: str, limit: int) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """Active companies with these SIC codes (optionally in a town or postcode area), with their address parts."""
+    e = LeadEnricher(ch_api_key=ch_key)
+    params: Dict[str, Any] = {"sic_codes": ",".join(sic_codes), "company_status": "active", "size": min(limit, 500)}
+    if location.strip():
+        params["location"] = location.strip()
+    try:
+        resp = requests.get(f"{e.base_url}/advanced-search/companies", headers=e.headers, params=params, timeout=15)
+    except requests.exceptions.RequestException as exc:
+        return [], f"Couldn't reach Companies House ({exc.__class__.__name__})."
+    if resp.status_code == 404:
+        return [], None  # Nothing matches
+    if resp.status_code != 200:
+        return [], _describe_ch_error(resp)
+    out = []
+    for it in (resp.json() or {}).get("items", []):
+        a = it.get("registered_office_address") or {}
+        out.append({"company_name": it.get("company_name") or "", "company_number": it.get("company_number") or "",
+                    "street": ", ".join(x for x in (a.get("address_line_1"), a.get("address_line_2")) if x),
+                    "town": a.get("locality") or "", "postcode": a.get("postal_code") or "",
+                    "sic_codes": it.get("sic_codes") or [], "incorporated": it.get("date_of_creation") or ""})
+    return out, None
+
+
+def _norm_name(name: str) -> str:
+    n = re.sub(r"\b(limited|ltd|llp|plc|cic|cio|the)\b", " ", (name or "").lower())
+    return re.sub(r"[^a-z0-9]+", " ", n).strip()
+
+
+def zoho_lead_exists(company: str) -> bool:
+    safe = company.replace("'", "\\'")
+    try:
+        body = ZOHO._request("POST", "/crm/v8/coql",
+                             json={"select_query": f"select id from Leads where Company = '{safe}' limit 1"})
+    except ZohoError:
+        return False
+    return bool((body or {}).get("data"))
+
+
+def zoho_create_lead(fields: Dict[str, Any]) -> str:
+    body = ZOHO._request("POST", "/crm/v8/Leads", json={"data": [fields]})
+    return str(ZohoCRM._row_result(body).get("id") or "")
+
+
+def render_find_new_firms(recs_all: List[Dict[str, Any]], ch_key: str) -> None:
+    target = campaign_target_sector()
+    sectors = [k for k, v in VERTICAL_PRESETS.items() if v.get("sic_codes")]
+    n_match = sum(1 for r in recs_all if r.get("_sector") == target or
+                  (campaign_key() == "nursery" and is_nursery_lead(r))) if target else 0
+    for kind, msg in st.session_state.pop("fnf_flash", []):
+        (st.success if kind == "success" else st.warning)(msg)
+    expanded = bool(st.session_state.get("fnf_results")) or bool(target and recs_all and n_match == 0)
+    label = f"🔎 Find new {target.lower() if target else 'firms'} on Companies House"
+    with st.expander(label, expanded=expanded):
+        if target and recs_all and n_match == 0:
+            st.info(f"None of the loaded leads look like {target.lower()}. Find some here, add them to Zoho,"
+                    " then enrich them below to get their email, website and decision-maker.")
+        st.caption("Active companies registered under a sector's SIC codes, in an area you choose. Ticked firms become"
+                   " new Zoho leads and appear straight away in Pick today's leads, ready to enrich.")
+        if not ch_key:
+            st.warning("This needs COMPANIES_HOUSE_KEY in Secrets (or a key pasted in the sidebar).")
+            return
+        if "fnf_sector" not in st.session_state or st.session_state.get("fnf_sector_for") != campaign_key():
+            st.session_state["fnf_sector"] = target if target in sectors else sectors[0]
+            st.session_state["fnf_sector_for"] = campaign_key()
+        c1, c2, c3 = columns([1.6, 1.4, 0.8])
+        with c1:
+            sector = st.selectbox("Sector", sectors, key="fnf_sector")
+        with c2:
+            where = st.text_input("Town or postcode area", key="fnf_where", placeholder="e.g. Shrewsbury or SY",
+                                  help="Matched against the registered office. Leave blank for the whole UK.")
+        with c3:
+            limit = st.selectbox("How many", [25, 50, 100], key="fnf_limit")
+        sic = st.text_input("SIC codes", ", ".join(VERTICAL_PRESETS[sector]["sic_codes"]), key=f"fnf_sic_{sector}",
+                            help="Companies House industry codes. Pre-filled for the sector; change them if you like.")
+        if st.button("🔎 Search Companies House", key="fnf_go"):
+            codes = [x.strip() for x in sic.split(",") if x.strip().isdigit()]
+            with st.spinner("Searching Companies House…"):
+                found, err = ch_find_firms(ch_key, codes, where, limit)
+            if err:
+                st.error(err)
+            st.session_state["fnf_results"] = {"sector": sector, "items": found, "where": where, "codes": codes}
+            st.session_state["fnf_ver"] = st.session_state.get("fnf_ver", 0) + 1
+        res = st.session_state.get("fnf_results")
+        if not res:
+            return
+        items = res["items"]
+        if not items:
+            st.caption("Nothing found. Try a wider area (e.g. a postcode area like SY, or leave it blank).")
+            return
+        loaded = {_norm_name(r.get("Company") or "") for r in recs_all}
+        df = pd.DataFrame([{
+            "Add": _norm_name(f["company_name"]) not in loaded,
+            "Company": friendly_company_name(f["company_name"]),
+            "Town": f["town"], "Postcode": f["postcode"],
+            "Since": (f["incorporated"] or "")[:4],
+            "Note": "Already in your loaded leads" if _norm_name(f["company_name"]) in loaded else "",
+        } for f in items])
+        st.caption(f"{len(items)} found for {res['sector']}" + (f" in {res['where']}" if res.get("where") else "")
+                   + ". Untick any you don't want.")
+        edited = st.data_editor(df, hide_index=True, key=f"fnf_table_{st.session_state.get('fnf_ver', 0)}",
+                                disabled=["Company", "Town", "Postcode", "Since", "Note"], **FULL_WIDTH,
+                                column_config={"Add": st.column_config.CheckboxColumn("Add", width="small")})
+        picked = [items[i] for i in range(len(items)) if bool(edited.iloc[i]["Add"])]
+        fields_meta = st.session_state.get("zoho_fields") or {}
+        src_opts = ZOHO.picklist_values(fields_meta, "Lead_Source") if fields_meta else []
+        s1, s2 = columns([1.4, 1.6])
+        with s1:
+            src_choice = st.selectbox("Lead Source in Zoho", ["(leave blank)"] + src_opts, key="fnf_source",
+                                      index=(src_opts.index("Companies House") + 1) if "Companies House" in src_opts else 0)
+        with s2:
+            add = st.button(f"➕ Add {len(picked)} to Zoho as new leads", type="primary", disabled=not picked or not ZOHO.configured,
+                            key="fnf_add", **FULL_WIDTH)
+        if not ZOHO.configured:
+            st.caption("Connect Zoho first (see the top of this page).")
+        if add:
+            statuses = ZOHO.lead_statuses(fields_meta) if fields_meta else []
+            new_status = next((s for s in statuses if "not contacted" in s.lower()), None)
+            made, skipped, failed = [], [], []
+            stamp = now_uk()
+            bar = st.progress(0.0, text="Adding to Zoho…")
+            for n, f in enumerate(picked, start=1):
+                name = friendly_company_name(f["company_name"])
+                bar.progress(n / len(picked), text=f"Adding {n} of {len(picked)} · {name}")
+                if zoho_lead_exists(f["company_name"]) or zoho_lead_exists(name):
+                    skipped.append(name)
+                    continue
+                fields = {"Company": name, "Last_Name": name[:80], "Street": f["street"], "City": f["town"],
+                          "Zip_Code": f["postcode"], "Country": "United Kingdom",
+                          "Description": (f"Found on Companies House (company {f['company_number']}, SIC "
+                                          f"{', '.join(f['sic_codes'])}) by Lead Revival on {stamp.strftime('%d %b %Y')}"
+                                          f" for the {campaign()['label']} campaign.")}
+                if src_choice != "(leave blank)":
+                    fields["Lead_Source"] = src_choice
+                if new_status:
+                    fields["Lead_Status"] = new_status
+                try:
+                    rid = zoho_create_lead(fields)
+                except ZohoError as exc:
+                    failed.append(f"{name}: {exc}")
+                    continue
+                rec = dict(fields, id=rid, Created_Time=stamp.isoformat(timespec="seconds"),
+                           Modified_Time=stamp.isoformat(timespec="seconds"))
+                rec["_area"] = area_of(rec)
+                rec["_sector"] = res["sector"]
+                made.append(rec)
+            bar.empty()
+            if made:
+                st.session_state["crm_leads"] = made + list(st.session_state.get("crm_leads") or [])
+                st.session_state["search_version"] = st.session_state.get("search_version", 0) + 1
+                st.session_state.pop("fnf_results", None)
+            msgs = []
+            if made:
+                msgs.append(("success", f"Added {len(made)} new {'lead' if len(made) == 1 else 'leads'} to Zoho. They're at"
+                             " the top of Pick today's leads: tick them and click Enrich to find emails and contacts."))
+            if skipped:
+                msgs.append(("warning", f"{len(skipped)} already in Zoho, so not added again: " + ", ".join(skipped[:6])
+                             + ("…" if len(skipped) > 6 else "")))
+            for m in failed[:5]:
+                msgs.append(("warning", m))
+            st.session_state["fnf_flash"] = msgs
+            st.rerun()
+
+
+# ------------------------------------------------------------------
+# 📰 NEWS RADAR: UK news that could open a conversation → a campaign drafted with Gemini → approved by a person
+# ------------------------------------------------------------------
+_GOVUK = "https://www.gov.uk/search/news-and-communications.atom?organisations%5B%5D="
+NEWS_FEEDS_DEFAULT = [
+    ("GOV.UK: Department for Education", _GOVUK + "department-for-education"),
+    ("GOV.UK: Science, Innovation & Technology", _GOVUK + "department-for-science-innovation-and-technology"),
+    ("GOV.UK: Business & Trade", _GOVUK + "department-for-business-and-trade"),
+    ("GOV.UK: Ofcom", _GOVUK + "ofcom"),
+    ("GOV.UK: Information Commissioner's Office", _GOVUK + "information-commissioner-s-office"),
+    ("GOV.UK: HMRC", _GOVUK + "hm-revenue-customs"),
+    ("NCSC (cyber security)", "https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml"),
+    ("BBC News: Business", "https://feeds.bbci.co.uk/news/business/rss.xml"),
+    ("BBC News: Technology", "https://feeds.bbci.co.uk/news/technology/rss.xml"),
+]
+OFFICIAL_HOSTS = ("gov.uk", "ncsc.gov.uk", "ofcom.org.uk", "ico.org.uk", "parliament.uk")
+
+# What we sell, and the words in a story that point to it
+NEWS_OFFERINGS: Dict[str, Tuple[str, ...]] = {
+    "CCTV & security": ("cctv", "surveillance", "security camera", "cameras", "hikvision", "intruder", "access control",
+                        "safeguarding", "alarm"),
+    "Broadband & connectivity": ("broadband", "full fibre", "fibre", "openreach", "outage", "internet", "connectivity",
+                                 "gigabit", "leased line", "sogea", "wi-fi", "wifi", "5g"),
+    "Phone systems": ("switch-off", "switch off", "pstn", "isdn", "landline", "copper", "digital phone", "voip",
+                      "phone line", "telephone", "telecare"),
+    "Cyber & networks": ("cyber", "ransomware", "hacker", "hacked", "data breach", "phishing", "malware", "vulnerab",
+                         "firewall", "network security", "scam", "fraud", "cyber essentials"),
+    "Mobiles": ("mobile", "sim card", "esim", "roaming", "smartphone", "handset", "3g", "2g"),
+    "Call answering (MY PA)": ("missed calls", "opening hours", "staff shortage", "receptionist", "customer service",
+                               "out of hours", "bank holiday"),
+    "Compliance & data": ("gdpr", "data protection", "information commissioner", "compliance", "record keeping",
+                          "call recording", "making tax digital"),
+}
+NEWS_SECTORS: Dict[str, Tuple[str, ...]] = {
+    "Nurseries & childcare": ("nursery", "nurseries", "childcare", "early years", "pre-school", "childminder"),
+    "Schools & education": ("school", "pupil", "teacher", "academy", "college", "university"),
+    "Healthcare": ("gp ", "gp surgery", "nhs", "dental", "dentist", "pharmacy", "clinic", "care home", "social care"),
+    "Retail": ("retail", "shop", "high street", "shopper", "store"),
+    "Hospitality": ("pub", "restaurant", "hotel", "hospitality", "café", "cafe"),
+    "Legal & finance": ("solicitor", "law firm", "accountant", "bank", "mortgage", "insurance", "financial adviser"),
+    "Property": ("estate agent", "letting", "landlord", "property", "housing association"),
+    "Construction & trades": ("construction", "builder", "tradespeople", "trades"),
+    "Farming & rural": ("farm", "farmer", "agricultur", "rural"),
+    "Charities": ("charity", "charities", "voluntary"),
+    "Small businesses": ("small business", "smes", "sme", "small firms", "self-employed"),
+}
+NEWS_SIGNALS = ("new rules", "guidance", "consultation", "deadline", "requirement", "required to", "must ", "new law",
+                "regulation", "pilot", "funding", "grant", "switch-off", "switch off", "announced", "from april",
+                "from january", "comes into force", "warning", "advice")
+NEWS_SENSITIVE = ("died", "death", "dead", "killed", "murder", "abuse", "abused", "assault", "rape", "stabbing",
+                  "shooting", "tragedy", "funeral", "suicide", "victim", "inquest", "manslaughter", "terror",
+                  "child sex", "paedophile", "missing child")
+
+
+def _hits(text: str, words: Tuple[str, ...]) -> List[str]:
+    return [w for w in words if re.search(r"(?<![a-z0-9])" + re.escape(w), text)]
+
+
+def news_feeds() -> List[Tuple[str, str]]:
+    saved = get_tag_settings().get("news_feeds")
+    if isinstance(saved, list) and saved:
+        return [(str(f[0]), str(f[1])) for f in saved if isinstance(f, (list, tuple)) and len(f) == 2]
+    return list(NEWS_FEEDS_DEFAULT)
+
+
+def _strip_html(raw: str) -> str:
+    if not raw:
+        return ""
+    return re.sub(r"\s+", " ", BeautifulSoup(raw, "html.parser").get_text(" ")).strip()
+
+
+def _parse_when(raw: str) -> Optional[datetime]:
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        from email.utils import parsedate_to_datetime
+        d = parsedate_to_datetime(raw)
+    except (TypeError, ValueError, IndexError):
+        try:
+            d = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return d if d.tzinfo else d.replace(tzinfo=ZoneInfo("Europe/London"))
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def fetch_feed(name: str, url: str) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """(stories, error). Works with RSS and Atom. Cached 30 minutes."""
+    import xml.etree.ElementTree as ET
+    try:
+        resp = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0 (Lead Revival news radar)"})
+        if resp.status_code != 200:
+            return [], f"error {resp.status_code}"
+        root = ET.fromstring(resp.content)
+    except requests.exceptions.RequestException as exc:
+        return [], f"couldn't connect ({exc.__class__.__name__})"
+    except ET.ParseError:
+        return [], "not a news feed (couldn't read it)"
+    out: List[Dict[str, Any]] = []
+    for el in root.iter():
+        if el.tag.split("}")[-1] not in ("item", "entry"):
+            continue
+        kids = {ch.tag.split("}")[-1]: ch for ch in el}
+        title = _strip_html((kids.get("title").text if kids.get("title") is not None else "") or "")
+        link = ""
+        for ch in el:
+            if ch.tag.split("}")[-1] == "link":
+                if ch.get("href") and ch.get("rel", "alternate") == "alternate":
+                    link = ch.get("href")
+                    break
+                if (ch.text or "").strip():
+                    link = ch.text.strip()
+                    break
+        summary = ""
+        for k in ("description", "summary", "content"):
+            if kids.get(k) is not None and (kids[k].text or "").strip():
+                summary = _strip_html(kids[k].text)
+                break
+        when = None
+        for k in ("pubDate", "updated", "published", "date"):
+            if kids.get(k) is not None:
+                when = _parse_when(kids[k].text or "")
+                if when:
+                    break
+        if title:
+            out.append({"title": title, "link": link, "summary": summary[:600], "source": name,
+                        "when": when.isoformat() if when else ""})
+    return out, None
+
+
+def score_story(s: Dict[str, Any]) -> Dict[str, Any]:
+    text = f" {s['title']} {s['summary']} ".lower()
+    offers = {o: _hits(text, w) for o, w in NEWS_OFFERINGS.items()}
+    offers = {o: h for o, h in offers.items() if h}
+    sectors = [sec for sec, w in NEWS_SECTORS.items() if _hits(text, w)]
+    signals = _hits(text, NEWS_SIGNALS)
+    host = urlparse(s.get("link") or "").netloc.lower()
+    official = any(host == h or host.endswith("." + h) for h in OFFICIAL_HOSTS)
+    sensitive = bool(_hits(text, NEWS_SENSITIVE))
+    score = 2 * sum(min(len(h), 3) for h in offers.values()) + min(len(sectors), 2) + min(len(signals), 2) \
+        + (2 if official else 0)
+    return dict(s, offers=list(offers), sectors=sectors, official=official, sensitive=sensitive, score=score,
+                why=", ".join(sorted({w for h in offers.values() for w in h}))[:80])
+
+
+# ---------------- Gemini ----------------
+def gemini_settings() -> Tuple[str, str]:
+    key = _secret_value("GEMINI_API_KEY") or _secret_value("GOOGLE_API_KEY")
+    return key, _secret_value("GEMINI_MODEL", "gemini-2.5-flash")
+
+
+def gemini_json(prompt: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    key, model = gemini_settings()
+    if not key:
+        return None, "Add GEMINI_API_KEY to this app's Secrets (the same key the Call QA Engine uses)."
+    try:
+        resp = requests.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            params={"key": key}, timeout=120,
+            json={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                  "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}})
+    except requests.exceptions.RequestException as exc:
+        return None, f"Couldn't reach Gemini ({exc.__class__.__name__}). Try again in a moment."
+    if resp.status_code != 200:
+        hint = {400: "Gemini didn't accept the request; check GEMINI_API_KEY in Secrets.",
+                403: "The Gemini key was refused; check GEMINI_API_KEY in Secrets.",
+                404: f"Gemini model '{model}' wasn't found; set GEMINI_MODEL in Secrets to a current model.",
+                429: "Gemini's usage limit was reached; try again later."}.get(resp.status_code, "")
+        return None, f"Gemini error {resp.status_code}. {hint}".strip()
+    try:
+        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+        text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+        data = json.loads(text)
+        return (data if isinstance(data, dict) else None), (None if isinstance(data, dict) else "Unexpected reply.")
+    except (KeyError, IndexError, ValueError):
+        return None, "Gemini's reply couldn't be read. Try again."
+
+
+def fetch_article_text(url: str) -> str:
+    """Best effort: the article's paragraphs (some sites block this; the feed summary is used instead)."""
+    if not url:
+        return ""
+    try:
+        resp = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0 (Lead Revival news radar)"})
+        if resp.status_code != 200 or "html" not in resp.headers.get("content-type", ""):
+            return ""
+        soup = BeautifulSoup(resp.text, "html.parser")
+        for t in soup(["script", "style", "nav", "header", "footer", "aside", "form"]):
+            t.decompose()
+        paras = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
+        return re.sub(r"\s+", " ", " ".join(p for p in paras if len(p) > 40))[:7000]
+    except requests.exceptions.RequestException:
+        return ""
+
+
+CH_SECTOR_CHOICES = [k for k, v in VERTICAL_PRESETS.items() if v.get("sic_codes")]
+CH_SECTOR_LIST = "; ".join(CH_SECTOR_CHOICES)
+DRAFT_RULES = f"""You write short B2B email campaigns for {SENDER_COMPANY}, a UK business that supplies and supports:
+{", ".join(EVERYTHING_WE_DO)}, plus call answering. Turn the news story below into ONE campaign that links the story
+to something we sell. House style and rules:
+- UK English. Calm, helpful, factual and brief. Urgent where justified, never alarmist or salesy.
+- Only state facts that are in the source. Never say something is compulsory, the law or a deadline unless the
+  source clearly says so. If it isn't compulsory, it's fine to say so.
+- Never mention deaths, victims, abuse, crimes or tragedies, even if the story is about one. Talk about the change,
+  guidance or risk instead.
+- Don't give away step-by-step technical fixes. Keep what we do high level ("straightforward for us to set up").
+- Lists are short card labels: 3 to 6 words each, no full stops.
+- Only "subject" and "intro" may contain the placeholder {{company}} (the prospect's business name).
+Return JSON only, with exactly these keys:
+{{"name": "campaign name, max 30 characters",
+ "emoji": "one fitting emoji",
+ "offering": "which of our services this is about",
+ "target_sectors": ["the kinds of business this suits"],
+ "lead_words": ["5 to 12 lower-case words to find matching businesses by company name or industry, e.g. nursery"],
+ "subject": "email subject, max 80 characters",
+ "intro": "one sentence (max 30 words) that follows 'It's {SENDER_COMPANY} here.', e.g. 'We help ... with ...'",
+ "why_title": "2 to 4 words, e.g. What's changing",
+ "why_text": "2 or 3 sentences on what the story means for a business like theirs, from the source only",
+ "list1_intro": "short lead-in ending with a colon, e.g. Our ... package, kept simple:",
+ "list1": ["4 card labels: what we offer"],
+ "list2_intro": "short lead-in ending with a colon, e.g. Set up the right way:",
+ "list2": ["4 card labels: how we do it / why us"],
+ "cta_question": "one short question offering a free call, check or survey",
+ "cta_rest": "one sentence, e.g. Just reply with a good time to call and we'll take it from there.",
+ "button": "button text, max 35 characters, e.g. Book my free check",
+ "talking_point": "one line for telesales staff",
+ "ch_sector": "the best match from this list, or empty if none fits: {CH_SECTOR_LIST}",
+ "pdf_title": "PDF heading, max 50 characters",
+ "pdf_points_intro": "2 to 5 words, e.g. What it means for you",
+ "pdf_points": [{{"title": "2 to 5 words", "text": "one short sentence"}}, 3 of these],
+ "source_note": "publisher, title and date of the source, one line"}}"""
+
+
+def draft_campaign_from_story(story: Dict[str, Any], notes: str = "") -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    body = fetch_article_text(story.get("link") or "") or story.get("summary") or ""
+    prompt = (DRAFT_RULES + "\n\nSOURCE\nPublisher: " + str(story.get("source") or "") + "\nTitle: "
+              + str(story.get("title") or "") + "\nDate: " + str(story.get("when") or "")[:10] + "\nLink: "
+              + str(story.get("link") or "") + "\nText: " + body
+              + (("\n\nNOTES FROM OUR TEAM (follow these): " + notes) if notes.strip() else ""))
+    data, err = gemini_json(prompt)
+    if err:
+        return None, err
+    return normalise_campaign(data, story), None
+
+
+def normalise_campaign(d: Dict[str, Any], story: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def s_(k: str, n: int, default: str = "") -> str:
+        return re.sub(r"\s+", " ", str(d.get(k) or default)).strip()[:n]
+
+    def l_(k: str, n: int = 4, w: int = 60) -> List[str]:
+        v = d.get(k) or []
+        v = v if isinstance(v, list) else [x for x in str(v).split("\n")]
+        return [re.sub(r"\s+", " ", str(x)).strip().rstrip(".")[:w] for x in v if str(x).strip()][:n]
+
+    pts = []
+    for p in (d.get("pdf_points") or [])[:3]:
+        if isinstance(p, dict) and p.get("title"):
+            pts.append({"title": str(p["title"]).strip()[:40], "text": str(p.get("text") or "").strip()[:140]})
+    rec = {
+        "name": s_("name", 40, "News campaign"), "emoji": s_("emoji", 4, "✨"), "offering": s_("offering", 60),
+        "target_sectors": l_("target_sectors", 6, 40), "lead_words": [w.lower() for w in l_("lead_words", 15, 30)],
+        "subject": s_("subject", 100), "intro": s_("intro", 240), "why_title": s_("why_title", 40, "Why it matters"),
+        "why_text": s_("why_text", 600), "list1_intro": s_("list1_intro", 80), "list1": l_("list1"),
+        "list2_intro": s_("list2_intro", 80), "list2": l_("list2"), "cta_question": s_("cta_question", 140),
+        "cta_rest": s_("cta_rest", 160), "button": s_("button", 40, "Book a quick call"),
+        "talking_point": s_("talking_point", 200), "pdf_title": s_("pdf_title", 60),
+        "ch_sector": s_("ch_sector", 60) if s_("ch_sector", 60) in CH_SECTOR_CHOICES else "", "pdf_points_intro": s_("pdf_points_intro", 40),
+        "pdf_points": pts, "source_note": s_("source_note", 200),
+    }
+    for k in ("list1_intro", "list2_intro"):
+        if rec[k] and not rec[k].endswith(":"):
+            rec[k] += ":"
+    if rec["cta_question"] and not rec["cta_question"].endswith("?"):
+        rec["cta_question"] += "?"
+    rec["tag"] = (str(d.get("tag") or "") or rec["name"])[:25]
+    if story:
+        rec.update({"source_title": story.get("title") or "", "source_url": story.get("link") or "",
+                    "source_name": story.get("source") or "", "source_date": (story.get("when") or "")[:10]})
+    return rec
+
+
+def new_campaign_id(seed: str) -> str:
+    return hashlib.sha1(f"{seed}{time.time()}".encode()).hexdigest()[:8]
+
+
+def _sample_lead() -> "ScrapedLead":
+    return ScrapedLead(company_name="SAMPLE BUSINESS LTD", contact_name="Alex Smith", emails_found=["alex@example.co.uk"])
+
+
+def render_campaign_editor(cid: str, rec: Dict[str, Any]) -> None:
+    ver = st.session_state.get("ce_ver", 0)
+    status = rec.get("status") or "draft"
+    chip_tone = {"live": "good", "draft": "warn", "retired": "muted"}.get(status, "")
+    render_html(f'<div style="display:flex;gap:8px;align-items:center;margin:6px 0 4px 0">'
+                f'<span style="font-size:1.05rem;font-weight:700;color:var(--text)">{esc(rec.get("emoji") or "✨")} '
+                f'{esc(rec.get("name") or "")}</span>{chip(status.capitalize(), chip_tone)}</div>')
+    if rec.get("source_title"):
+        render_html(f'<div style="font-size:.8rem;color:var(--muted);margin-bottom:8px">From: '
+                    + (f'<a href="{esc(rec.get("source_url"))}" target="_blank">{esc(rec["source_title"])}</a>'
+                       if rec.get("source_url") else esc(rec["source_title"]))
+                    + f' · {esc(rec.get("source_name") or "")} {esc(rec.get("source_date") or "")}'
+                    + (f' · drafted by {esc(rec.get("created_by"))}' if rec.get("created_by") else "")
+                    + (f' · approved by {esc(rec.get("approved_by"))}' if rec.get("approved_by") else "") + "</div>")
+    if status == "live":
+        st.info(f"Live: pick **{rec.get('emoji') or '✨'} {rec.get('name')}** under Campaign in the sidebar, then go to"
+                " 🗂 Zoho leads. Edits here change it for everyone straight away.")
+    with st.form(f"ce_form_{cid}_{ver}", border=False):
+        a1, a2, a3 = st.columns([3, 1, 2])
+        name = a1.text_input("Campaign name", rec.get("name") or "", max_chars=40)
+        emoji = a2.text_input("Emoji", rec.get("emoji") or "✨", max_chars=4)
+        tag = a3.text_input("Zoho tag", rec.get("tag") or "", max_chars=25,
+                            help="Added to each lead it's sent to (max 25 characters).")
+        subject = st.text_input("Email subject", rec.get("subject") or "", help="{company} becomes the business name.")
+        intro = st.text_input("Opening line (after \"It's SY Communications here.\")", rec.get("intro") or "")
+        b1, b2 = st.columns([1, 3])
+        why_title = b1.text_input("Box heading", rec.get("why_title") or "")
+        why_text = b2.text_area("Box text (what's happening)", rec.get("why_text") or "", height=96)
+        c1, c2 = st.columns(2)
+        list1_intro = c1.text_input("Tick cards: lead-in", rec.get("list1_intro") or "")
+        list1 = c1.text_area("Tick cards (one per line)", "\n".join(rec.get("list1") or []), height=110)
+        list2_intro = c2.text_input("Navy tiles: lead-in", rec.get("list2_intro") or "")
+        list2 = c2.text_area("Navy tiles (one per line)", "\n".join(rec.get("list2") or []), height=110)
+        d1, d2, d3 = st.columns([2, 2, 1.3])
+        cta_question = d1.text_input("Call to action question", rec.get("cta_question") or "")
+        cta_rest = d2.text_input("Under the button", rec.get("cta_rest") or "")
+        button = d3.text_input("Button", rec.get("button") or "", max_chars=40)
+        talking_point = st.text_input("Talking point for callers", rec.get("talking_point") or "")
+        _secs = [""] + CH_SECTOR_CHOICES
+        ch_sector = st.selectbox("Target sector (for the likely-sector match and Companies House search)", _secs,
+                                 index=_secs.index(rec.get("ch_sector")) if rec.get("ch_sector") in _secs else 0,
+                                 format_func=lambda x: x or "(none)")
+        lead_words = st.text_input("Find matching leads by these words (comma separated)",
+                                   ", ".join(rec.get("lead_words") or []),
+                                   help="Used for the 'Only matching leads' switch on the Zoho leads page.")
+        with st.expander("PDF wording"):
+            pdf_title = st.text_input("PDF heading", rec.get("pdf_title") or "")
+            pdf_points_intro = st.text_input("Key points heading", rec.get("pdf_points_intro") or "")
+            pdf_points = st.text_area("Key points (one per line: Title | sentence)",
+                                      "\n".join(f"{p.get('title', '')} | {p.get('text', '')}" for p in rec.get("pdf_points") or []),
+                                      height=90)
+            source_note = st.text_input("Source line", rec.get("source_note") or "")
+        saved = st.form_submit_button("💾 Save changes", type="primary")
+    if saved:
+        upd = dict(rec, name=name.strip(), emoji=emoji.strip() or "✨", tag=(tag.strip() or name.strip())[:25],
+                   subject=subject.strip(), intro=intro.strip(), why_title=why_title.strip(), why_text=why_text.strip(),
+                   list1_intro=list1_intro.strip(), list1=[x.strip() for x in list1.split("\n") if x.strip()][:4],
+                   list2_intro=list2_intro.strip(), list2=[x.strip() for x in list2.split("\n") if x.strip()][:4],
+                   cta_question=cta_question.strip(), cta_rest=cta_rest.strip(), button=button.strip(),
+                   talking_point=talking_point.strip(), ch_sector=ch_sector,
+                   lead_words=[w.strip().lower() for w in lead_words.split(",") if w.strip()],
+                   pdf_title=pdf_title.strip(), pdf_points_intro=pdf_points_intro.strip(),
+                   pdf_points=[{"title": ln.split("|", 1)[0].strip(), "text": (ln.split("|", 1)[1].strip() if "|" in ln else "")}
+                               for ln in pdf_points.split("\n") if ln.strip()][:3],
+                   source_note=source_note.strip(), updated_at=now_uk().isoformat(timespec="seconds"),
+                   updated_by=get_sender().get("name") or "")
+        err = save_custom_campaign(cid, upd)
+        st.session_state["ce_ver"] = ver + 1
+        st.session_state["news_flash"] = ("warning", err) if err else ("success", "Saved.")
+        st.rerun()
+
+    # Preview, PDF and approval
+    p1, p2, p3, p4 = st.columns([1.2, 1.2, 1.4, 1])
+    show_prev = p1.toggle("👀 Preview email", key=f"ce_prev_{cid}")
+    _CAMPAIGN_OVERRIDE.clear()
+    _CAMPAIGN_OVERRIDE.update(rec)
+    try:
+        sample = _sample_lead()
+        pdf_bytes = create_custom_pdf(sample, rec)
+        body = build_custom_pitch(sample, "General Business", True, rec)
+        subj = _custom_text(rec, "subject", lead_display_name(sample))
+        prev_html = _email_branded_html(body, subj) if show_prev else ""
+    finally:
+        _CAMPAIGN_OVERRIDE.clear()
+    p2.download_button("📄 Sample PDF", data=pdf_bytes, file_name=f"{custom_campaign_entry(cid, rec)['pdf_prefix']}_sample.pdf",
+                       mime="application/pdf", key=f"ce_pdf_{cid}", **FULL_WIDTH)
+    who = get_sender().get("name") or ""
+    if status != "live":
+        if p3.button("✅ Approve & make live", type="primary", key=f"ce_live_{cid}", **FULL_WIDTH,
+                     help="Adds it to the Campaign list in the sidebar for everyone."):
+            missing = [lbl for k, lbl in (("subject", "subject"), ("intro", "opening line"), ("why_text", "box text"),
+                                          ("list1", "tick cards"), ("cta_question", "call to action"),
+                                          ("button", "button")) if not rec.get(k)]
+            if missing:
+                st.warning("Fill in the " + ", ".join(missing) + " first.")
+            else:
+                err = save_custom_campaign(cid, dict(rec, status="live", approved_by=who,
+                                                     approved_at=now_uk().isoformat(timespec="seconds")))
+                st.session_state["news_flash"] = ("warning", err) if err else (
+                    "success", f"{rec.get('emoji')} {rec.get('name')} is live. Pick it under Campaign in the sidebar.")
+                st.rerun()
+    else:
+        if p3.button("⏸ Take it off the list", key=f"ce_retire_{cid}", **FULL_WIDTH,
+                     help="Hides it from the Campaign list. Its sent log is kept."):
+            err = save_custom_campaign(cid, dict(rec, status="retired"))
+            st.session_state["news_flash"] = ("warning", err) if err else ("success", "Taken off the Campaign list.")
+            st.rerun()
+    if status != "live":
+        try:
+            pop = p4.popover("🗑 Delete", **FULL_WIDTH)
+        except TypeError:
+            pop = p4.popover("🗑 Delete")
+        with pop:
+            st.caption("Deletes this campaign. Anything already sent stays in Zoho.")
+            if st.button("Yes, delete it", key=f"ce_del_{cid}", type="primary"):
+                save_custom_campaign(cid, None)
+                st.rerun()
+    if show_prev:
+        st.caption(f"Subject: {subj}")
+        components.html(prev_html, height=900, scrolling=True)
+
+
+def render_news_page() -> None:
+    render_html(
+        '<div class="pe-hero"><div>'
+        '<div class="pe-eyebrow"><span class="dot"></span>GOV.UK · NCSC · BBC News · Gemini</div>'
+        '<div class="pe-title">News <span>radar</span></div>'
+        '<div class="pe-sub">UK news that could open a conversation. Pick a story, draft a campaign with Gemini,'
+        ' check every word, then make it live. Nothing is sent until a person approves it.</div>'
+        "</div></div>", target=hero_slot)
+    flash = st.session_state.pop("news_flash", None)
+    if flash:
+        (st.success if flash[0] == "success" else st.warning)(flash[1])
+    key, model = gemini_settings()
+
+    # ---------------- Campaigns made from the news ----------------
+    camps = get_custom_campaigns()
+    with st.container(key="card-left"):
+        section_header("01", "Campaigns from the news",
+                       f"{sum(1 for c in camps.values() if c.get('status') == 'live')} live · "
+                       f"{sum(1 for c in camps.values() if (c.get('status') or 'draft') == 'draft')} drafts")
+        if not camps:
+            st.caption("None yet. Find a story below and click ✨ Draft a campaign.")
+        else:
+            order = sorted(camps, key=lambda k: ({"draft": 0, "live": 1}.get(camps[k].get("status") or "draft", 2),
+                                                 str(camps[k].get("created_at") or "")), reverse=False)
+            _goto = st.session_state.pop("_news_goto", None)
+            if _goto in camps:
+                st.session_state["news_edit_id"] = _goto
+            if st.session_state.get("news_edit_id") not in camps:
+                st.session_state["news_edit_id"] = order[0]
+            st.selectbox("Campaign", order, key="news_edit_id",
+                         format_func=lambda k: f"{camps[k].get('emoji') or '✨'} {camps[k].get('name')}  ·  "
+                                               f"{(camps[k].get('status') or 'draft').capitalize()}")
+            _sel = camps[st.session_state["news_edit_id"]]
+            with st.expander("✏️ Check, edit & preview", expanded=bool(_goto) or (_sel.get("status") or "draft") == "draft"):
+                render_campaign_editor(st.session_state["news_edit_id"], _sel)
+
+    # ---------------- Today's stories ----------------
+    with st.container(key="card-select"):
+        section_header("02", "Stories worth a conversation",
+                       "Official sources first. Stories about deaths, crimes or abuse are hidden.")
+        if not key:
+            st.info("To draft campaigns, add `GEMINI_API_KEY = \"...\"` to this app's Secrets (the same key the"
+                    " Call QA Engine uses) and reboot. You can still browse the stories.")
+        feeds = news_feeds()
+        t1, t2 = columns([1, 3])
+        with t1:
+            if st.button("🔄 Scan again", **FULL_WIDTH, help="Re-reads every feed (otherwise refreshed every 30 minutes)."):
+                fetch_feed.clear()
+                st.rerun()
+        stories: List[Dict[str, Any]] = []
+        status_rows = []
+        with st.spinner("Reading the news…"):
+            for name, url in feeds:
+                items, err = fetch_feed(name, url)
+                status_rows.append({"Feed": name, "Status": err or "OK", "Stories": len(items)})
+                stories += items
+        with t2:
+            n_ok = sum(1 for r in status_rows if r["Status"] == "OK")
+            st.caption(f"{n_ok} of {len(feeds)} feeds read · {len(stories)} stories"
+                       + (" · ⚠️ some feeds couldn't be read (see Feeds below)" if n_ok < len(feeds) else ""))
+        seen: Set[str] = set()
+        scored = []
+        for s in stories:
+            k_ = (s.get("link") or s["title"]).lower()
+            if k_ in seen:
+                continue
+            seen.add(k_)
+            sc = score_story(s)
+            if sc["offers"]:
+                scored.append(sc)
+        f1, f2, f3, f4 = columns([2, 1, 1.1, 1.1])
+        with f1:
+            want = st.multiselect("Our services", list(NEWS_OFFERINGS), key="news_offers", placeholder="Any")
+        with f2:
+            days = st.selectbox("From the last", [7, 14, 30, 90], index=1, key="news_days", format_func=lambda d: f"{d} days")
+        with f3:
+            official_only = st.toggle("Official sources only", key="news_official")
+        with f4:
+            show_sensitive = st.toggle("Show sensitive stories", key="news_sensitive",
+                                       help="Stories mentioning deaths, crimes or abuse. If you use one, the draft"
+                                            " never mentions the incident itself.")
+        q = st.text_input("Search the stories", key="news_q", placeholder="e.g. broadband, nursery, cyber").strip().lower()
+        cutoff = now_uk() - timedelta(days=days)
+
+        def _when(sc: Dict[str, Any]) -> Optional[datetime]:
+            try:
+                return datetime.fromisoformat(sc["when"]) if sc.get("when") else None
+            except ValueError:
+                return None
+
+        shown = [sc for sc in scored
+                 if (not want or set(want) & set(sc["offers"]))
+                 and (not official_only or sc["official"])
+                 and (show_sensitive or not sc["sensitive"])
+                 and (not q or q in (sc["title"] + " " + sc["summary"]).lower())
+                 and (_when(sc) is None or _when(sc) >= cutoff)]
+        n_hidden = sum(1 for sc in scored if sc["sensitive"]) if not show_sensitive else 0
+        shown.sort(key=lambda sc: (sc["score"], sc.get("when") or ""), reverse=True)
+        if n_hidden:
+            st.caption(f"🛡 {n_hidden} sensitive {'story' if n_hidden == 1 else 'stories'} hidden.")
+        if not shown:
+            st.caption("Nothing matching right now. Try a longer time span, or add feeds below.")
+        for i, sc in enumerate(shown[:40]):
+            w = _when(sc)
+            with st.container(border=True):
+                chips = "".join(chip(o, "accent") for o in sc["offers"]) + "".join(chip(x, "") for x in sc["sectors"][:3])
+                render_html(
+                    f'<div style="font-size:.74rem;color:var(--muted);margin-bottom:2px">'
+                    f'{"🏛 " if sc["official"] else ""}{esc(sc["source"])}'
+                    f'{" · " + w.strftime("%d %b %Y") if w else ""} · score {sc["score"]}'
+                    f'{" · ⚠️ sensitive" if sc["sensitive"] else ""}</div>'
+                    f'<div style="font-weight:700;font-size:.98rem;margin-bottom:4px">'
+                    + (f'<a href="{esc(sc["link"])}" target="_blank" style="color:var(--text);text-decoration:none">'
+                       f'{esc(sc["title"])} ↗</a>' if sc.get("link") else esc(sc["title"]))
+                    + f'</div><div style="font-size:.84rem;color:var(--muted);margin-bottom:6px">{esc(sc["summary"][:260])}'
+                    f'{"…" if len(sc["summary"]) > 260 else ""}</div><div style="display:flex;gap:6px;flex-wrap:wrap">{chips}</div>')
+                b1, b2 = columns([1.3, 3])
+                with b1:
+                    go = st.button("✨ Draft a campaign", key=f"news_draft_{hashlib.sha1(sc['title'].encode()).hexdigest()[:10]}",
+                                   disabled=not key, **FULL_WIDTH)
+                with b2:
+                    st.caption("Matched: " + sc["why"])
+                if go:
+                    with st.spinner("Reading the story and drafting with Gemini…"):
+                        rec, err = draft_campaign_from_story(sc)
+                    if err:
+                        st.error(err)
+                    else:
+                        cid = new_campaign_id(sc["title"])
+                        rec.update(status="draft", created_by=get_sender().get("name") or "",
+                                   created_at=now_uk().isoformat(timespec="seconds"))
+                        err = save_custom_campaign(cid, rec)
+                        st.session_state["_news_goto"] = cid
+                        st.session_state["news_flash"] = ("warning", err) if err else (
+                            "success", "Draft ready at the top of the page. Check every word before making it live.")
+                        st.rerun()
+
+        with st.expander("✍️ Draft from a link or your own notes"):
+            st.caption("For a story the radar didn't pick up, e.g. one a colleague sent you.")
+            m_url = st.text_input("Link to the story (optional)", key="news_manual_url")
+            m_title = st.text_input("Headline or topic", key="news_manual_title")
+            m_notes = st.text_area("Notes for Gemini (optional)", key="news_manual_notes", height=80,
+                                   placeholder="e.g. Pitch our CCTV to nurseries. CCTV isn't compulsory; offer a free site survey.")
+            if st.button("✨ Draft it", disabled=not key or not (m_url or m_title), key="news_manual_go"):
+                story = {"title": m_title or m_url, "link": m_url, "summary": m_notes, "source": urlparse(m_url).netloc if m_url else "Team notes",
+                         "when": now_uk().isoformat(timespec="seconds")}
+                with st.spinner("Drafting with Gemini…"):
+                    rec, err = draft_campaign_from_story(story, m_notes)
+                if err:
+                    st.error(err)
+                else:
+                    cid = new_campaign_id(story["title"])
+                    rec.update(status="draft", created_by=get_sender().get("name") or "",
+                               created_at=now_uk().isoformat(timespec="seconds"))
+                    err = save_custom_campaign(cid, rec)
+                    st.session_state["_news_goto"] = cid
+                    st.session_state["news_flash"] = ("warning", err) if err else (
+                        "success", "Draft ready at the top of the page. Check every word before making it live.")
+                    st.rerun()
+
+        with st.expander(f"📡 Feeds ({len(feeds)})"):
+            st.dataframe(pd.DataFrame(status_rows), hide_index=True, **FULL_WIDTH)
+            st.caption("One per line: Name | feed address (RSS or Atom). Any GOV.UK organisation works as "
+                       f"{_GOVUK}<organisation-slug>. Shared with everyone using the app.")
+            txt = st.text_area("Feeds", "\n".join(f"{n} | {u}" for n, u in feeds), height=200,
+                               label_visibility="collapsed", key="news_feeds_txt")
+            s1, s2 = st.columns(2)
+            if s1.button("💾 Save feeds", key="news_feeds_save"):
+                new = [[ln.split("|", 1)[0].strip(), ln.split("|", 1)[1].strip()] for ln in txt.split("\n")
+                       if "|" in ln and ln.split("|", 1)[1].strip().startswith("http")]
+                err = save_tag_setting("news_feeds", new)
+                fetch_feed.clear()
+                st.session_state["news_flash"] = ("warning", err) if err else ("success", f"Saved {len(new)} feeds.")
+                st.rerun()
+            if s2.button("↺ Back to the default feeds", key="news_feeds_reset"):
+                err = save_tag_setting("news_feeds", [])
+                fetch_feed.clear()
+                st.rerun()
+    if key:
+        st.caption(f"Drafting with Gemini ({model}).")
+
+
+
+if st.session_state.get("view") == "news" and not CLEANSE_MODE:
+    render_news_page()
+    _cc_all = get_custom_campaigns()
+    render_html(
+        '<div class="pe-stats">'
+        f'<div class="pe-stat"><div class="v">{sum(1 for c in _cc_all.values() if c.get("status") == "live")}</div><div class="l">Live</div></div>'
+        f'<div class="pe-stat"><div class="v">{sum(1 for c in _cc_all.values() if (c.get("status") or "draft") == "draft")}</div><div class="l">Drafts</div></div>'
+        f'<div class="pe-stat"><div class="v">{len(call_queue(get_call_list()))}</div><div class="l">To call</div></div>'
+        "</div>",
+        target=sidebar_stats_slot,
+    )
+    st.stop()
+
 if st.session_state.get("view") == "survey" and not CLEANSE_MODE:
     render_survey_page()
     render_html(
@@ -7504,6 +8616,8 @@ with col_left:
                     st.error("⚠️ Couldn't check Zoho tags, so leads tagged Not Interested may be included. Load the"
                              " leads again before sending. (" + str(st.session_state["tag_check_error"]) + ")")
             render_excluded_tags_box()
+        if crm_ready and not CLEANSE_MODE:
+            render_find_new_firms(st.session_state.get("crm_leads") or [], ch_api_key)
 
     recs_all = st.session_state.get("crm_leads") or []
     if recs_all:
@@ -7594,6 +8708,18 @@ with col_left:
                                               " pre-school, childcare, day care, Montessori, early years and similar.")
                 st.caption(f"🧸 {sum(1 for r in recs_all if is_nursery_lead(r)):,} of the loaded leads look like"
                            " nurseries or childcare.")
+            match_only = False
+            _cw = [w for w in (campaign().get("lead_words") or []) if str(w).strip()] if campaign().get("custom") else []
+            _csec = campaign().get("ch_sector") if campaign().get("custom") else None
+
+            def _cmatch(r: Dict[str, Any]) -> bool:
+                return (bool(_csec) and r.get("_sector") == _csec) or lead_matches_words(r, _cw)
+            if _cw or _csec:
+                match_only = st.toggle("Only matching leads", value=True, key=f"f_match_{campaign_key()}",
+                                       help="Leads whose company name, industry or description mentions: " + ", ".join(_cw))
+                st.caption(f"🎯 {sum(1 for r in recs_all if _cmatch(r)):,} of the loaded leads match"
+                           + (f" ({_csec}" + ("; " if _cw else ")") if _csec else ": ")
+                           + ", ".join(_cw[:8]) + ("…" if len(_cw) > 8 else "") + (")" if _csec and _cw else ""))
             cctv_only, cctv_sent = False, {}
             if campaign_key() == "broadband":
                 cctv_only = st.toggle("Only leads sent the CCTV notice", value=False, key="f_cctv_only",
@@ -7622,6 +8748,7 @@ with col_left:
                 and (other_mode == "Include" or ((r["id"] in other_sent) == (other_mode == "Only these")))
                 and (not cctv_only or r["id"] in cctv_sent)
                 and (not nursery_only or is_nursery_lead(r))
+                and (not match_only or _cmatch(r))
             ]
             if order == ORDER_UPDATED:  # e.g. leads where someone has just added an email in Zoho
                 recs.sort(key=lambda r: r.get("Modified_Time") or "", reverse=True)
@@ -8239,7 +9366,7 @@ def render_zoho_send_panel(ready_sel: List[str], log_now: Dict[str, Any]) -> Non
             _what = {"cctv": "📹 CCTV security notice (with the one-page summary PDF)",
                      "broadband": "🌐 Second broadband offer (with the one-page offer PDF)",
                      "nursery": "🧸 Nursery CCTV offer (with the one-page summary PDF)",
-                     "combo": "🛡 CCTV notice + broadband offer (with the two-page summary PDF)"}[campaign_key()]
+                     "combo": "🛡 CCTV notice + broadband offer (with the two-page summary PDF)"}.get(campaign_key(), f"{campaign()['label']} (with the one-page summary PDF)")
             render_html('<div style="font-size:.76rem;font-weight:600;color:var(--muted);text-transform:uppercase;'
                         'letter-spacing:.06em;margin:4px 0 4px 0">Email to send</div>'
                         f'<div style="font-size:.9rem;color:var(--text);margin-bottom:8px">{_what}</div>')
