@@ -2605,13 +2605,25 @@ CAMPAIGNS: Dict[str, Dict[str, Any]] = {
                 " right, and 25% off a second line with a free router.",
         "pdf_prefix": "SY_Communications_CCTV_and_broadband",
     },
+    "nursery": {
+        "label": "🧸 Nursery CCTV",
+        "short": "nursery CCTV offer",
+        "tag": _early_secret("NURSERY_TAG", "Nursery CCTV"),
+        "log_secret": "GITHUB_CRM_NURSERY_LOG_PATH", "log_file": "crm_nursery_cctv_sent_log.json",
+        "log_local": ".crm_nursery_cctv_sent_log.json",
+        "hero": "Nursery CCTV: a simple, clear CCTV offer for nurseries and early years settings, set up in line"
+                " with the new government guidance, with a free site survey.",
+        "pdf_prefix": "SY_Communications_nursery_CCTV",
+    },
 }
-SECURITY_CAMPAIGNS = ("cctv", "broadband", "combo")
+SECURITY_CAMPAIGNS = ("cctv", "broadband", "combo", "nursery")
 CAMPAIGN_HINTS = {
     "cctv": "📹 Emails explain the Hikvision CCTV issue and offer a free security check.",
     "broadband": "🌐 Emails offer 25% off a second broadband line and a free fraud-monitored router."
                  " Tick 'Only leads sent the CCTV notice' below to send it as a follow-up.",
     "combo": "🛡 One email: the CCTV notice plus the second broadband offer, with a two-page PDF.",
+    "nursery": "🧸 A simple CCTV offer for nurseries, in line with the new early years guidance, with a free site"
+               " survey. 'Only nurseries & childcare' is on below.",
 }
 
 
@@ -2699,6 +2711,57 @@ COMBO_CTA = ("Can we book a free 15-minute CCTV security check? Just reply with 
 OFFER_LIST_INTROS = (BB_OFFER_INTRO.lower(), BB_COMBO_OFFER_INTRO.lower())
 
 
+NURSERY_CHANGE_LINE = (
+    "The Department for Education has published new guidance for early years settings that use CCTV, and is"
+    " funding a national pilot from 2027. CCTV isn't compulsory, but many settings are reviewing what they have,"
+    " or planning ahead."
+)
+NURSERY_PACKAGE_INTRO = "Our nursery CCTV package, kept simple:"
+NURSERY_PACKAGE = [
+    "Free site survey and advice",
+    "Cameras placed to avoid blind spots",
+    "Never in toilet or nappy-changing areas",
+    "Clear footage, stored securely for a set period",
+]
+NURSERY_RIGHT_INTRO = "Set up the right way:"
+NURSERY_RIGHT = [
+    "Signage & privacy information",
+    "Secure, restricted viewing",
+    "Installed & supported locally",
+    "A clear, fixed-price quote",
+]
+NURSERY_CTA = ("Would a free, no-obligation site survey help? Just reply with a good time to call and we'll take it"
+               " from there.")
+NURSERY_WORDS = ("nursery", "nurseries", "childcare", "child care", "pre-school", "preschool", "pre school",
+                 "day care", "daycare", "day nursery", "kindergarten", "montessori", "early years", "playgroup",
+                 "play group", "creche", "crèche", "childminder", "out of school", "after school club",
+                 "holiday club", "little ones", "tots")
+
+
+def is_nursery_lead(rec: Dict[str, Any]) -> bool:
+    text = " ".join(str(rec.get(k) or "") for k in ("Company", "Industry", "Description", "Lead_Source",
+                                                     "Website")).lower()
+    return any(w in text for w in NURSERY_WORDS)
+
+
+def build_nursery_pitch(lead: "ScrapedLead", vertical_key: str, include_attachment_line: bool = True) -> str:
+    greeting_name, who = _greeting_and_who(lead, vertical_key)
+    parts = [
+        f"Hi {greeting_name},",
+        f"{who}. We help nurseries and early years settings like {lead_display_name(lead)} with simple, well-run CCTV.",
+        NURSERY_CHANGE_LINE,
+        NURSERY_PACKAGE_INTRO,
+        "\n".join(f"- {x}" for x in NURSERY_PACKAGE),
+        NURSERY_RIGHT_INTRO,
+        "\n".join(f"- {x}" for x in NURSERY_RIGHT),
+    ]
+    if include_attachment_line:
+        parts.append("I've attached a one-page summary.")
+    parts += [NURSERY_CTA, build_signature(get_sender()),
+              "P.S. If this isn't relevant, just reply \"no thanks\" and I won't get in touch again."]
+    return "\n\n".join(parts)
+
+
 def _greeting_and_who(lead: "ScrapedLead", vertical_key: str) -> Tuple[str, str]:
     config = VERTICAL_PRESETS.get(vertical_key, VERTICAL_PRESETS["General Business"])
     sender = get_sender()
@@ -2777,6 +2840,8 @@ def build_email_subject(lead: ScrapedLead, vertical_key: str) -> str:
         return f"A second, secure broadband line for {lead_display_name(lead)}: 25% off"
     if campaign_key() == "combo":
         return f"Security notice: is the CCTV at {lead_display_name(lead)} protected? (+ a second-line offer)"
+    if campaign_key() == "nursery":
+        return f"CCTV for {lead_display_name(lead)}: ready for the new early years guidance"
     copy = SECTOR_COPY.get(vertical_key, SECTOR_COPY["Estate & Lettings Agents"])
     crms = VERTICAL_PRESETS.get(vertical_key, VERTICAL_PRESETS["Estate & Lettings Agents"])["crms"]
     return copy["subject"].format(company=lead_display_name(lead), crm1=crms[0])
@@ -2794,6 +2859,8 @@ def build_email_pitch(
         return build_broadband_pitch(lead, vertical_key, include_attachment_line)
     if campaign_key() == "combo":
         return build_combo_pitch(lead, vertical_key, include_attachment_line)
+    if campaign_key() == "nursery":
+        return build_nursery_pitch(lead, vertical_key, include_attachment_line)
     config = VERTICAL_PRESETS.get(vertical_key, VERTICAL_PRESETS["Estate & Lettings Agents"])
     copy = SECTOR_COPY.get(vertical_key, SECTOR_COPY["Estate & Lettings Agents"])
     sender = get_sender()
@@ -2903,7 +2970,8 @@ def _email_branded_html(body: str, subject: str = "") -> str:
             rows.append(f'<tr><td style="padding:0 31px 14px 31px"><table role="presentation" width="100%" '
                         f'cellpadding="0" cellspacing="0" border="0"><tr>{tds}</tr></table></td></tr>')
             continue
-        if lines and all(l.lstrip().startswith("- ") for l in lines) and prev_low.startswith("one partner for"):
+        if lines and all(l.lstrip().startswith("- ") for l in lines) and prev_low.startswith(("one partner for",
+                                                                                              "set up the right way")):
             items = [l.lstrip()[2:] for l in lines]  # Services: solid brand tiles, so they stand apart from the ticks
             cells = ""
             for i in range(0, len(items), 2):
@@ -2947,6 +3015,26 @@ def _email_branded_html(body: str, subject: str = "") -> str:
                 f'padding:14px 16px;{font};font-size:14px;line-height:1.55;color:#7a4b00">'
                 f'<strong style="color:#b45309">&#9200; BT switch-off: January 2027</strong><br>{e(block)}</td></tr></table></td></tr>')
             continue
+        if first == NURSERY_CHANGE_LINE:
+            rows.append(
+                f'<tr><td style="padding:2px 36px 18px 36px"><table role="presentation" width="100%" cellpadding="0" '
+                f'cellspacing="0" border="0"><tr><td style="background:#e6f7f5;border:1px solid #9edfd6;border-radius:8px;'
+                f'padding:14px 16px;{font};font-size:14px;line-height:1.55;color:#0f4f48">'
+                f'<strong style="color:{purple}">&#128203; What\'s changing</strong><br>{e(block)}</td></tr></table></td></tr>')
+            continue
+        if low.startswith("would a free, no-obligation site survey help"):
+            head, _, rest = first.partition("?")
+            href = (f"mailto:{sender.get('email', '')}?subject={quote('Nursery CCTV site survey: ' + (subject or ''))}"
+                    f"&body={quote('Hi, we would like a free CCTV site survey. A good time to call is: ')}")
+            rows.append(
+                f'<tr><td align="center" style="padding:8px 36px 6px 36px">'
+                f'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
+                f'<td align="center" bgcolor="{teal}" style="border-radius:8px">'
+                f'<a href="{e(href)}" style="display:inline-block;padding:13px 30px;{font};font-size:15px;font-weight:700;'
+                f'color:#ffffff;text-decoration:none;border-radius:8px">Book my free CCTV site survey &rarr;</a></td></tr></table></td></tr>')
+            if rest.strip():
+                rows.append(para(rest.strip(), "text-align:center;font-size:14px;color:#4b5563;padding-top:10px"))
+            continue
         if first == BB_WHY_LINE:
             rows.append(
                 f'<tr><td style="padding:2px 36px 18px 36px"><table role="presentation" width="100%" cellpadding="0" '
@@ -2967,7 +3055,8 @@ def _email_branded_html(body: str, subject: str = "") -> str:
             if rest.strip():
                 rows.append(para(rest.strip(), "text-align:center;font-size:14px;color:#4b5563;padding-top:10px"))
             continue
-        if first in (CCTV_FIX_INTRO, CCTV_PARTNER_INTRO, BB_OFFER_INTRO, BB_COMBO_OFFER_INTRO, BB_BENEFITS_INTRO):
+        if first in (CCTV_FIX_INTRO, CCTV_PARTNER_INTRO, BB_OFFER_INTRO, BB_COMBO_OFFER_INTRO, BB_BENEFITS_INTRO,
+                     NURSERY_PACKAGE_INTRO, NURSERY_RIGHT_INTRO):
             rows.append(para(block, f"font-weight:700;color:{purple};padding-bottom:8px"))
             continue
         if CCTV_CVE.lower() in low and "critical" in low:
@@ -3506,6 +3595,125 @@ def _draw_broadband_page(pdf: FPDF, lead: Optional[ScrapedLead]) -> None:
     _sy_pdf_footer(pdf)
 
 
+def create_nursery_cctv_pdf(lead: Optional[ScrapedLead]) -> bytes:
+    """One page: simple CCTV for nurseries, in line with the new early years guidance."""
+    T = sanitize_pdf_text
+    purple, teal = BRAND_PURPLE, BRAND_TEAL
+    grey, light = (95, 100, 120), (244, 243, 250)
+    L, CW, gap = 14, 182, 4
+    cw3, cw2, cw4 = (CW - 2 * gap) / 3, (CW - gap) / 2, (CW - 3 * gap) / 4
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=False)
+    pdf.set_margins(14, 14, 14)
+    pdf.add_page()
+    _sy_pdf_header(pdf, "CCTV for nurseries & early years settings", lead)
+
+    def heading(text: str, yy: float) -> float:
+        pdf.set_xy(L, yy)
+        pdf.set_font("Helvetica", "B", 8)
+        pdf.set_text_color(*teal)
+        pdf.cell(CW, 4, text.upper())
+        pdf.set_draw_color(*teal)
+        pdf.set_line_width(0.5)
+        pdf.line(L, yy + 5.2, L + 10, yy + 5.2)
+        return yy + 8
+
+    def card(x, yy, w, h, title, desc):
+        pdf.set_fill_color(*light)
+        _box(pdf, x, yy, w, h)
+        pdf.set_fill_color(*teal)
+        pdf.rect(x, yy, 1.6, h, "F")
+        pdf.set_xy(x + 5, yy + 3.2)
+        pdf.set_font("Helvetica", "B", 9.6)
+        pdf.set_text_color(*purple)
+        pdf.multi_cell(w - 8, 4.5, T(title), align="L")
+        pdf.set_xy(x + 5, pdf.get_y() + 0.8)
+        pdf.set_font("Helvetica", "", 8.2)
+        pdf.set_text_color(*grey)
+        pdf.multi_cell(w - 9, 4, T(desc), align="L")
+
+    y = 58
+    pdf.set_fill_color(230, 247, 245)
+    _box(pdf, L, y, CW, 26)
+    pdf.set_fill_color(*teal)
+    pdf.rect(L, y, 1.6, 26, "F")
+    pdf.set_xy(L + 6, y + 3.5)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(*purple)
+    pdf.cell(CW - 10, 5, "What's changing")
+    pdf.set_xy(L + 6, y + 10)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(15, 79, 72)
+    pdf.multi_cell(CW - 12, 4.5, T("The Department for Education has published new guidance for early years settings"
+                                   " that use CCTV, and is funding a national pilot in up to 90 settings from September"
+                                   " 2027. CCTV isn't compulsory, but many settings are reviewing what they have, or"
+                                   " planning ahead."), align="L")
+    y += 26 + 7
+
+    y = heading("What the new guidance asks for", y)
+    for i, (t, d) in enumerate([
+            ("Never in intimate care areas", "No cameras covering toilets or nappy changing."),
+            ("No blind spots", "Cameras positioned so rooms are properly covered."),
+            ("Clear, kept footage", "Good-quality recordings, kept for an appropriate period.")]):
+        card(L + i * (cw3 + gap), y, cw3, 22, t, d)
+    y += 22 + 7
+
+    y = heading("Our nursery CCTV package, kept simple", y)
+    for i, (t, d) in enumerate([
+            ("Free site survey", "We walk the setting with you and advise what's needed."),
+            ("Designed around your rooms", "Coverage where it helps, never where it shouldn't be."),
+            ("Secure, restricted viewing", "Only the people you choose can view or export footage."),
+            ("Supported locally", "Installed, maintained and looked after by one team.")]):
+        card(L + (i % 2) * (cw2 + gap), y + (i // 2) * 22, cw2, 18, t, d)
+    y += 2 * 22 + 5
+
+    y = heading("Set up the right way", y)
+    for i, (t, d) in enumerate([
+            ("Signage & privacy", "Clear signs and privacy information for parents and staff"),
+            ("Set retention", "Footage kept for a set period, then deleted"),
+            ("Secure recorder", "Locked down, with no open internet access"),
+            ("Fixed-price quote", "Clear pricing before anything is agreed")]):
+        x = L + i * (cw4 + gap)
+        pdf.set_fill_color(*purple)
+        _box(pdf, x, y, cw4, 31)
+        pdf.set_fill_color(*teal)
+        pdf.ellipse(x + 4, y + 4.5, 3, 3, "F")
+        pdf.set_xy(x + 4, y + 9)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.set_text_color(255, 255, 255)
+        pdf.multi_cell(cw4 - 8, 4.4, T(t), align="L")
+        pdf.set_xy(x + 4, pdf.get_y() + 1)
+        pdf.set_font("Helvetica", "", 7.6)
+        pdf.set_text_color(190, 184, 230)
+        pdf.multi_cell(cw4 - 8, 3.6, T(d), align="L")
+    y += 31 + 7
+
+    y = heading("Next steps", y)
+    for i, (t, d) in enumerate([("Quick call", "Reply with a good time to speak."),
+                                ("Free site survey", "We visit and plan it with you."),
+                                ("Clear plan & quote", "No obligation, no jargon.")]):
+        x = L + i * (cw3 + gap)
+        pdf.set_fill_color(*light)
+        _box(pdf, x, y, cw3, 16)
+        pdf.set_xy(x + 4, y + 3)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.set_text_color(*purple)
+        pdf.cell(cw3 - 8, 4.5, T(f"{i + 1}. {t}"))
+        pdf.set_xy(x + 4, y + 8.5)
+        pdf.set_font("Helvetica", "", 8)
+        pdf.set_text_color(*grey)
+        pdf.multi_cell(cw3 - 8, 3.8, T(d), align="L")
+    pdf.set_xy(L, 261)
+    pdf.set_font("Helvetica", "", 6.6)
+    pdf.set_text_color(140, 144, 160)
+    pdf.multi_cell(CW, 3.2, T("Sources: Department for Education early years safeguarding announcement and CCTV guidance"
+                              " (December 2026); ICO guidance on video surveillance. CCTV is not currently a legal"
+                              " requirement for early years settings in England."), align="L")
+    _sy_pdf_footer(pdf)
+    out = pdf.output()
+    return bytes(out) if not isinstance(out, str) else out.encode("latin-1", errors="replace")
+
+
 def create_broadband_offer_pdf(lead: Optional[ScrapedLead]) -> bytes:
     pdf = FPDF(orientation="P", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=False)
@@ -3524,6 +3732,8 @@ def campaign_overview_pdf(lead: Optional[ScrapedLead], vertical_key: str) -> byt
         return create_broadband_offer_pdf(lead)
     if campaign_key() == "combo":
         return create_cctv_overview_pdf(lead, with_offer=True)
+    if campaign_key() == "nursery":
+        return create_nursery_cctv_pdf(lead)
     return create_sector_overview_pdf(lead, vertical_key)
 
 
@@ -6158,6 +6368,11 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
                             + f"\nTo: {to}\nSubject: {item['subject']}"
                             + ("\n(Summary PDF attached)" if st.session_state["opt_attach"] else ""))
                     title = f"Lead Revival: {campaign()['short']} emailed"
+                elif campaign_key() == "nursery":
+                    note = (f"Nursery CCTV offer (new early years CCTV guidance, free site survey) emailed by {who} via"
+                            f" Lead Revival on {stamp}.\nTo: {to}\nSubject: {item['subject']}"
+                            + ("\n(Nursery CCTV summary PDF attached)" if st.session_state["opt_attach"] else ""))
+                    title = "Lead Revival: nursery CCTV offer emailed"
                 elif campaign_key() == "cctv":
                     note = (f"CCTV security notice ({CCTV_CVE}, Hikvision) emailed by {who} via Lead Revival on {stamp}."
                             f"\nTo: {to}\nSubject: {item['subject']}"
@@ -6549,7 +6764,9 @@ def render_call_page() -> None:
                     + "</div>"
                     f'<div class="pe-hook"><div class="h">Talking points</div><div class="t">{esc(cfg["primary_hook"])}</div>'
                     "<ul>" + "".join(f"<li>{esc(b)}</li>" for b in cfg["pitch_bullets"][:3])
-                    + ("<li>Second broadband line: 25% off the monthly price + a free business-grade,"
+                    + ("<li>Nursery CCTV: new early years guidance (not compulsory); offer a free site survey and a"
+                       " simple, fixed-price package</li></ul></div>" if campaign_key() == "nursery" else
+                       "<li>Second broadband line: 25% off the monthly price + a free business-grade,"
                        " fraud-monitored router</li></ul></div>" if campaign_key() == "broadband" else
                        "<li>Hikvision CCTV notice + free CCTV check, and 25% off a second broadband line with a"
                        " free router</li></ul></div>" if campaign_key() == "combo" else
@@ -7370,6 +7587,13 @@ with col_left:
             with g2:
                 gaps_only = st.toggle("Only leads with gaps", value=False,
                                       help="Hide leads that already have an email, phone, website and name in Zoho.")
+            nursery_only = False
+            if campaign_key() == "nursery":
+                nursery_only = st.toggle("Only nurseries & childcare", value=True, key="f_nursery_only",
+                                         help="Leads whose company name, industry or description mentions a nursery,"
+                                              " pre-school, childcare, day care, Montessori, early years and similar.")
+                st.caption(f"🧸 {sum(1 for r in recs_all if is_nursery_lead(r)):,} of the loaded leads look like"
+                           " nurseries or childcare.")
             cctv_only, cctv_sent = False, {}
             if campaign_key() == "broadband":
                 cctv_only = st.toggle("Only leads sent the CCTV notice", value=False, key="f_cctv_only",
@@ -7397,6 +7621,7 @@ with col_left:
                 and (not hide_done or not _done(r))
                 and (other_mode == "Include" or ((r["id"] in other_sent) == (other_mode == "Only these")))
                 and (not cctv_only or r["id"] in cctv_sent)
+                and (not nursery_only or is_nursery_lead(r))
             ]
             if order == ORDER_UPDATED:  # e.g. leads where someone has just added an email in Zoho
                 recs.sort(key=lambda r: r.get("Modified_Time") or "", reverse=True)
@@ -8013,6 +8238,7 @@ def render_zoho_send_panel(ready_sel: List[str], log_now: Dict[str, Any]) -> Non
         if is_security():  # The security campaigns only ever send their own email, never a survey
             _what = {"cctv": "📹 CCTV security notice (with the one-page summary PDF)",
                      "broadband": "🌐 Second broadband offer (with the one-page offer PDF)",
+                     "nursery": "🧸 Nursery CCTV offer (with the one-page summary PDF)",
                      "combo": "🛡 CCTV notice + broadband offer (with the two-page summary PDF)"}[campaign_key()]
             render_html('<div style="font-size:.76rem;font-weight:600;color:var(--muted);text-transform:uppercase;'
                         'letter-spacing:.06em;margin:4px 0 4px 0">Email to send</div>'
