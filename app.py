@@ -5352,7 +5352,89 @@ def record_sent(changes: Dict[str, Optional[Dict[str, Any]]]) -> None:
         st.session_state["sent_log_data"] = local
         st.session_state["sent_log_error"] = str(exc) if isinstance(exc, RuntimeError) else "Couldn't save the sent log."
     st.session_state["sent_log_ver"] = st.session_state.get("sent_log_ver", 0) + 1
+    st.session_state.pop("all_sends_cache", None)
     bump_queue_editor()
+
+
+# ------------------------------------------------------------------
+# GAP BETWEEN CAMPAIGNS: a lead emailed by one campaign isn't emailed by another for a while
+# ------------------------------------------------------------------
+CAMPAIGN_GAP_OPTIONS = [0, 7, 14, 30, 60, 90]
+CAMPAIGN_GAP_DEFAULT = 30
+
+
+def campaign_gap_days() -> int:
+    try:
+        v = int(get_tag_settings().get("campaign_gap_days", CAMPAIGN_GAP_DEFAULT))
+    except (TypeError, ValueError):
+        v = CAMPAIGN_GAP_DEFAULT
+    return v if v in CAMPAIGN_GAP_OPTIONS else CAMPAIGN_GAP_DEFAULT
+
+
+def _all_campaign_defs() -> Dict[str, Dict[str, Any]]:
+    """Every campaign whose log can hold sends: the fixed ones, live news campaigns and retired ones."""
+    out = dict(CAMPAIGNS)
+    for cid, c in get_custom_campaigns().items():
+        if c.get("status") in ("live", "retired") and f"x_{cid}" not in out:
+            out[f"x_{cid}"] = custom_campaign_entry(cid, c)
+    return out
+
+
+def _email_time(r: Dict[str, Any]) -> Optional[datetime]:
+    """When this log record last emailed the lead (pitch/notice or survey), else None."""
+    times = []
+    if (r.get("to") or r.get("via") == "zoho") and not str(r.get("status") or "").startswith("Called"):
+        times.append(r.get("sent_at"))
+    times.append(r.get("survey_sent_at"))
+    best = None
+    for t in times:
+        try:
+            d = datetime.fromisoformat(str(t)) if t else None
+        except ValueError:
+            d = None
+        if d and d.tzinfo is None:
+            d = d.replace(tzinfo=ZoneInfo("Europe/London"))
+        if d and (best is None or d > best):
+            best = d
+    return best
+
+
+def all_campaign_sends() -> Dict[str, List[Tuple[str, str, datetime]]]:
+    """{lead id: [(campaign key, label, when emailed)]} across every campaign's log. Cached 5 minutes."""
+    cached = st.session_state.get("all_sends_cache")
+    if not cached or time.time() - cached[0] > 300:
+        out: Dict[str, List[Tuple[str, str, datetime]]] = {}
+        for k, c in _all_campaign_defs().items():
+            if k == _LOG_CK:
+                continue  # The open campaign's log is read live below
+            try:
+                data = SentLog(c["log_secret"], c["log_file"], c["log_local"]).load() or {}
+            except Exception:
+                data = {}
+            for lid, r in data.items():
+                when = _email_time(r) if isinstance(r, dict) else None
+                if when:
+                    out.setdefault(str(lid), []).append((k, c["label"], when))
+        cached = (time.time(), out)
+        st.session_state["all_sends_cache"] = cached
+    out = {k: list(v) for k, v in cached[1].items()}
+    cur = CAMPAIGNS.get(_LOG_CK) or {}
+    for lid, r in get_sent_log().items():
+        when = _email_time(r) if isinstance(r, dict) else None
+        if when:
+            out.setdefault(str(lid), []).append((_LOG_CK, cur.get("label", _LOG_CK), when))
+    return out
+
+
+def recent_other_campaign(lead_id: str, sends: Optional[Dict[str, Any]] = None) -> Optional[Tuple[str, datetime]]:
+    """(label, when) if another campaign emailed this lead within the gap, else None."""
+    gap = campaign_gap_days()
+    if not gap or not lead_id:
+        return None
+    sends = all_campaign_sends() if sends is None else sends
+    cutoff = now_uk() - timedelta(days=gap)
+    hits = [(lbl, w) for k, lbl, w in sends.get(str(lead_id), []) if k != campaign_key() and w >= cutoff]
+    return max(hits, key=lambda x: x[1]) if hits else None
 
 
 # ------------------------------------------------------------------
@@ -6646,6 +6728,11 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
             ensure_draft(item)
             to = (item.get("to") or "").strip()
             contact = infer_contact_name_and_role(lead, item["vertical"])[0]
+            _ro = recent_other_campaign(lead.crm_id) if not prepare_only else None
+            if _ro:
+                problems.append(f"{name}: not sent, {_ro[0]} emailed them on {_ro[1].strftime('%d %b')}"
+                                f" (gap between campaigns: {campaign_gap_days()} days)")
+                continue
             if not prepare_only:
                 if lead.email_opt_out:
                     problems.append(f"{name}: opted out of email in Zoho, not sent")
@@ -8683,7 +8770,19 @@ with col_left:
                 order = st.selectbox("Order", [ORDER_UPDATED, "Newest first", "Oldest first"],
                                      index=0 if CLEANSE_MODE else 1, key="f_order",
                                      help="Which end of the list today's batch comes from.")
-            g3, _g4 = st.columns(2)
+            g3, g4 = st.columns(2)
+            with g4:
+                _gap_now = campaign_gap_days()
+
+                def _save_gap() -> None:
+                    save_tag_setting("campaign_gap_days", int(st.session_state["f_campaign_gap"]))
+                    st.session_state.pop("all_sends_cache", None)
+                st.session_state.setdefault("f_campaign_gap", _gap_now)
+                st.selectbox("Gap between campaigns", CAMPAIGN_GAP_OPTIONS, key="f_campaign_gap", on_change=_save_gap,
+                             format_func=lambda d: "Off: allow back-to-back campaigns" if d == 0 else f"{d} days",
+                             help="A lead emailed by any campaign in this app isn't emailed by a different campaign until"
+                                  " this many days have passed. Shared with everyone using the app.")
+            sends_all = all_campaign_sends()
             with g3:
                 other_mode = st.selectbox(
                     f"Already emailed by {OTHER_APP}", ["Leave out", "Include", "Only these"],
@@ -8733,6 +8832,8 @@ with col_left:
             wanted_sectors = set(st.session_state["f_sectors"])
 
             def _done(r: Dict[str, Any]) -> bool:
+                if recent_other_campaign(r["id"], sends_all):
+                    return True  # Another campaign emailed them recently
                 if is_security():  # Earlier pitches don't count: only this notice, or a firm 'no' on the call list
                     return r["id"] in log_now or (calls_now.get(r["id"]) or {}).get("status") in CALL_DONE[1:]
                 return r["id"] in log_now or r["id"] in calls_now or bool(recently_researched(r["id"]))
@@ -8758,6 +8859,9 @@ with col_left:
             def _status_label(r: Dict[str, Any]) -> str:
                 if r["id"] in log_now:
                     return sent_label(log_now[r["id"]])
+                _ro = recent_other_campaign(r["id"], sends_all)
+                if _ro:
+                    return f"⏸ {_ro[0]} {_ro[1].strftime('%d %b').lstrip('0')}"
                 if r["id"] in calls_now:
                     return "📞 Call list"
                 rr = recently_researched(r["id"])
@@ -9425,8 +9529,11 @@ if queue:
         log_now = get_sent_log()
         for c in queue_order:
             ensure_draft(queue[c])
-        ready_all = [c for c in queue_order if c not in log_now and queue[c]["to"]]
-        noemail_all = [c for c in queue_order if c not in log_now and not queue[c]["to"]]
+        _sends_q = all_campaign_sends()
+        held = {c: recent_other_campaign(queue[c]["lead"].crm_id or c, _sends_q) for c in queue_order if c not in log_now}
+        held = {c: v for c, v in held.items() if v}
+        ready_all = [c for c in queue_order if c not in log_now and c not in held and queue[c]["to"]]
+        noemail_all = [c for c in queue_order if c not in log_now and c not in held and not queue[c]["to"]]
         handled_all = [c for c in queue_order if c in log_now]
         ver = st.session_state.get("queue_editor_ver", 0)
         stamp = now_uk().strftime("%Y-%m-%d_%H%M")
@@ -9434,8 +9541,18 @@ if queue:
         section_header(
             "04", "Review & send",
             f"{len(queue_order)} enriched · {len(ready_all)} ready to email · {len(noemail_all)} no email found"
-            f" · {len(handled_all)} handled",
+            f" · {len(handled_all)} handled" + (f" · {len(held)} held back" if held else ""),
         )
+        if held:
+            _gap = campaign_gap_days()
+            with st.expander(f"⏸ {len(held)} held back: emailed by another campaign in the last {_gap} days"):
+                st.caption("They won't be emailed by this campaign until the gap has passed. Change the gap under"
+                           " 'Gap between campaigns' in Pick today's leads.")
+                st.dataframe(pd.DataFrame([{
+                    "Firm": lead_display_name(queue[c]["lead"]), "Emailed by": v[0],
+                    "When": v[1].strftime("%d %b %Y"),
+                    "Free from": (v[1] + timedelta(days=_gap)).strftime("%d %b %Y"),
+                } for c, v in held.items()]), hide_index=True, **FULL_WIDTH)
 
         # ===== 1. Ready to email =====
         _group_title("✉️", "Ready to email", len(ready_all), "good")
