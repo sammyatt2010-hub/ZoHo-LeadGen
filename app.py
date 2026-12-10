@@ -2724,6 +2724,56 @@ CRM_CAMPAIGNS.update({
 })
 
 
+
+_PRO_SECTORS = {
+    "accountants": {"emoji": "📊", "sector": "accountancy practices",
+                    "intro": "We work with accountancy practices that run on {crm}.",
+                    "why": ("Call Scope integrates with {crm}. Every client and new-enquiry call is recorded, assessed by"
+                            " AI and written onto the right client record automatically, so nothing said on the phone"
+                            " gets lost."),
+                    "list2": ["Accountants: every client call on record", "New business: no lost enquiries",
+                              "Partners: coaching scores", "The practice: a full call history"]},
+    "law": {"emoji": "⚖️", "sector": "law firms",
+            "intro": "We work with law firms that run on {crm}.",
+            "why": ("Call Scope integrates with {crm}. Every client and new-enquiry call is recorded, assessed by AI"
+                    " and written onto the right client and matter automatically, with a summary ready to use as an"
+                    " attendance note."),
+            "list2": ["Fee earners: attendance notes drafted", "Intake: no lost enquiries",
+                      "Partners: coaching scores", "Compliance: a full call history"]},
+}
+
+
+def _pro_crm(sector: str, crm: str, words: List[str], exact: Optional[List[str]] = None) -> Dict[str, Any]:
+    """An accountancy-practice or law-firm CRM campaign."""
+    s = _PRO_SECTORS[sector]
+    return {
+        "crm": crm, "emoji": s["emoji"], "sector": s["sector"],
+        "match_words": words, "exact_words": exact or [],
+        "pdf_file": f"assets/crm/Call_Scope_for_{crm.replace(' ', '_')}.pdf",
+        "intro": s["intro"].format(crm=crm), "why_text": s["why"].format(crm=crm),
+        "list1": ["Caller's record pops up on screen", "Every call recorded & transcribed",
+                  "AI quality scores & summaries", "Notes & follow-ups logged for you"],
+        "list2": s["list2"],
+    }
+
+
+CRM_CAMPAIGNS.update({
+    # Accountancy practices. Everyday words (Pixie, Nomi, Engager) only count as an exact CRM-field value.
+    "karbon": _pro_crm("accountants", "Karbon", ["karbon", "karbonhq", "karbon hq"]),
+    "taxdome": _pro_crm("accountants", "TaxDome", ["taxdome", "tax dome"]),
+    "engager": _pro_crm("accountants", "Engager", ["engager.app", "engager app"], exact=["engager", "engager.app"]),
+    "pixie": _pro_crm("accountants", "Pixie", ["usepixie", "pixie practice", "pixie crm"], exact=["pixie"]),
+    "brightmanager": _pro_crm("accountants", "BrightManager", ["brightmanager", "bright manager"]),
+    "nomi": _pro_crm("accountants", "Nomi", ["nomi.co.uk", "nomi crm"], exact=["nomi"]),
+    # Law firms. "Clio" is also a car, so only Clio-specific phrases or an exact CRM-field value count.
+    "clio": _pro_crm("law", "Clio", ["clio grow", "clio manage", "clio.com", "clio crm"],
+                     exact=["clio", "clio grow", "clio manage"]),
+    "lawmatics": _pro_crm("law", "Lawmatics", ["lawmatics"]),
+    "mycase": _pro_crm("law", "MyCase", ["mycase"]),
+    "hubspot": _pro_crm("law", "HubSpot", ["hubspot", "hub spot"]),
+    "zoho": _pro_crm("law", "Zoho CRM", ["zoho crm", "zoho bigin", "bigin"], exact=["zoho", "zoho crm", "bigin"]),
+})
+
 def _crm_campaign_entry(key: str, c: Dict[str, Any]) -> Dict[str, Any]:
     crm = c["crm"]
     return {
@@ -2933,7 +2983,9 @@ def lead_matches_words(rec: Dict[str, Any], words: List[str]) -> bool:
             return True
     else:
         text = " ".join(str(rec.get(k) or "") for k in ("Company", "Industry", "Description", "Lead_Source")).lower()
-    return any(re.search(r"(?<![a-z])" + re.escape(w.strip().lower()), text) for w in words if w.strip())
+    # CRM names must match as whole words ("nomi" is not "nominal"); other campaigns also match word starts ("nurser")
+    end = r"(?![a-z])" if campaign().get("crm_match") else ""
+    return any(re.search(r"(?<![a-z])" + re.escape(w.strip().lower()) + end, text) for w in words if w.strip())
 
 
 def _custom_text(c: Dict[str, Any], key: str, company: str = "") -> str:
