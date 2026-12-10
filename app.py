@@ -1997,6 +1997,8 @@ def infer_contact_name_and_role(
 # ------------------------------------------------------------------
 
 SENDER_COMPANY = "SY Communications"
+BRAND_WORD1, BRAND_WORD2, BRAND_TAGLINE = "SY", "Communications", ""
+BRAND_OVERRIDE: Dict[str, Any] = {}
 SENDER_DEFAULTS = {
     "name": "",
     "title": "Business Solutions Consultant",
@@ -2652,12 +2654,79 @@ CAMPAIGNS: Dict[str, Dict[str, Any]] = {
         "pdf_prefix": "SY_Communications_nursery_CCTV",
     },
 }
+CALLSCOPE_BRAND = {
+    "company": "Call Scope", "word1": "Call", "word2": "Scope",
+    "tagline": "Call recording, AI scoring &amp; CRM integration",
+    "email": "hello@callscope.co.uk", "website": "callscope.co.uk", "phone": "", "address": "",
+    "domain": "callscope.co.uk",
+    "primary": (11, 21, 48), "primary2": (22, 34, 74), "accent": (34, 195, 238),
+}
+# One block per CRM. The two-pager PDF lives in assets/crm/ (made with the Call Scope two-pager template).
+CRM_CAMPAIGNS: Dict[str, Dict[str, Any]] = {
+    "dragon2000": {
+        "crm": "Dragon 2000", "emoji": "🐉", "sector": "car dealers and garages",
+        "match_words": ["dragon 2000", "dragon2000", "dragon dms", "dragondms", "dragon2000 ltd"],
+        "pdf_file": "assets/crm/Call_Scope_for_Dragon_2000.pdf",
+        "intro": "We work with car dealers and garages that run on Dragon 2000.",
+        "why_text": ("Call Scope integrates with Dragon 2000. Every sales and service call is recorded, assessed by AI and"
+                     " written onto the right customer record automatically, so nothing said on the phone gets lost."),
+        "list1": ["Caller's record pops up on screen", "Every call recorded & transcribed",
+                  "AI quality scores & summaries", "Notes & follow-ups logged for you"],
+        "list2": ["Sales: no lost enquiries", "Service: every booking on record", "Managers: coaching scores",
+                  "Owners: a full call history"],
+    },
+    "street": {
+        "crm": "Street", "emoji": "🏡", "sector": "estate and lettings agents",
+        # "Street" is an everyday word, so it only counts as an exact match in the CRM field (see exact_words)
+        "match_words": ["street.co.uk", "street crm", "street systems", "street (crm)", "street estate agency software"],
+        "exact_words": ["street", "street crm", "street.co.uk"],
+        "pdf_file": "assets/crm/Call_Scope_for_Street.pdf",
+        "intro": "We work with estate and lettings agents that run on Street.",
+        "why_text": ("Call Scope integrates with Street. Every applicant, vendor and landlord call is recorded, assessed by"
+                     " AI and written onto the right record automatically, so nothing said on the phone gets lost."),
+        "list1": ["Caller's record pops up on screen", "Every call recorded & transcribed",
+                  "AI quality scores & summaries", "Notes & follow-ups logged for you"],
+        "list2": ["Negotiators: no lost applicants", "Valuations: every enquiry on record",
+                  "Managers: coaching scores", "Owners: a full call history"],
+    },
+}
+
+
+def _crm_campaign_entry(key: str, c: Dict[str, Any]) -> Dict[str, Any]:
+    crm = c["crm"]
+    return {
+        "label": f"{c['emoji']} Call Scope × {crm}", "short": f"Call Scope for {crm}",
+        "tag": f"Call Scope {crm}"[:25],
+        "log_secret": f"GITHUB_CRM_CALLSCOPE_{key.upper()}_LOG_PATH", "log_file": f"crm_callscope_{key}_sent_log.json",
+        "log_local": f".crm_callscope_{key}_sent_log.json",
+        "hero": f"Call Scope for {crm}: introduce Call Scope's {crm} integration to {c['sector']} whose data says they"
+                f" use {crm}. Sent as Call Scope, with the two-page overview attached.",
+        "pdf_prefix": f"Call_Scope_for_{crm.replace(' ', '_')}",
+        "custom": True, "crm_key": key, "brand": CALLSCOPE_BRAND, "name": f"Call Scope × {crm}", "emoji": c["emoji"],
+        "subject": f"{{company}}: every call recorded and logged in {crm}",
+        "intro": c["intro"], "why_title": f"Built for {crm}", "why_text": c["why_text"],
+        "list1_intro": "What your team gets:", "list1": c["list1"],
+        "list2_intro": "For every team:", "list2": c["list2"],
+        "cta_question": f"Would a 15-minute demo on your own {crm} system help?",
+        "cta_rest": "Just reply with a good time and we'll set it up.",
+        "button": "Book my 15-minute demo",
+        "talking_point": f"Uses {crm}: Call Scope integrates with it. Offer a 15-minute demo on their own system.",
+        "lead_words": c["match_words"], "exact_words": c.get("exact_words", []), "ch_sector": "", "crm_match": True,
+        "pdf_file": c["pdf_file"], "source_title": "",
+        "attach_line": f"I've attached a two-page overview of how Call Scope works with {crm}.",
+    }
+
+
+for _k, _c in CRM_CAMPAIGNS.items():
+    CAMPAIGNS[f"crm_{_k}"] = _crm_campaign_entry(_k, _c)
 SECURITY_CAMPAIGNS = ("cctv", "broadband", "combo", "nursery")
 CAMPAIGN_HINTS = {
     "cctv": "📹 Emails explain the Hikvision CCTV issue and offer a free security check.",
     "broadband": "🌐 Emails offer 25% off a second broadband line and a free fraud-monitored router."
                  " Tick 'Only leads sent the CCTV notice' below to send it as a follow-up.",
     "combo": "🛡 One email: the CCTV notice plus the second broadband offer, with a two-page PDF.",
+    **{f"crm_{k}": (f"{c['emoji']} Sent as Call Scope to leads whose data says they use {c['crm']}, with the"
+                    " two-page overview attached. 'Only matching leads' is on below.") for k, c in CRM_CAMPAIGNS.items()},
     "nursery": "🧸 A simple CCTV offer for nurseries, in line with the new early years guidance, with a free site"
                " survey. 'Only nurseries & childcare' is on below.",
 }
@@ -2665,7 +2734,7 @@ CAMPAIGN_HINTS = {
 
 def is_security() -> bool:
     k = str(st.session_state.get("w_campaign") or "")
-    return k in SECURITY_CAMPAIGNS or k.startswith("x_")
+    return k in SECURITY_CAMPAIGNS or k.startswith(("x_", "crm_"))
 
 
 _CAMPAIGN_OVERRIDE: Dict[str, Any] = {}  # Set while previewing a News radar draft
@@ -2816,9 +2885,22 @@ def build_nursery_pitch(lead: "ScrapedLead", vertical_key: str, include_attachme
     return "\n\n".join(parts)
 
 
+_NOT_CRM_FIELDS = {"Street", "City", "State", "Zip_Code", "Country", "Email", "Website", "Phone", "Mobile",
+                   "First_Name", "Last_Name", "Created_Time", "Modified_Time", "Last_Activity_Time", "id"}
+
+
 def lead_matches_words(rec: Dict[str, Any], words: List[str]) -> bool:
-    """True if the lead's company name, industry or description mentions any of these words."""
-    text = " ".join(str(rec.get(k) or "") for k in ("Company", "Industry", "Description", "Lead_Source")).lower()
+    """True if the lead's company name, industry or description mentions any of these words.
+    For a CRM campaign: the field holding the lead's CRM (if chosen), otherwise any non-address field."""
+    if campaign().get("crm_match"):
+        fld = get_tag_settings().get("crm_field") or ""
+        keys = [fld] if fld else [k for k in rec if not str(k).startswith("_") and k not in _NOT_CRM_FIELDS]
+        text = " ".join(str(rec.get(k) or "") for k in keys).lower()
+        text = text.replace("-", " ")
+        if fld and str(rec.get(fld) or "").strip().lower() in [w.lower() for w in campaign().get("exact_words") or []]:
+            return True
+    else:
+        text = " ".join(str(rec.get(k) or "") for k in ("Company", "Industry", "Description", "Lead_Source")).lower()
     return any(re.search(r"(?<![a-z])" + re.escape(w.strip().lower()), text) for w in words if w.strip())
 
 
@@ -2839,7 +2921,7 @@ def build_custom_pitch(lead: "ScrapedLead", vertical_key: str, include_attachmen
             parts.append(_custom_text(c, intro_key))
             parts.append("\n".join(f"- {x}" for x in items))
     if include_attachment_line:
-        parts.append("I've attached a one-page summary.")
+        parts.append(c.get("attach_line") or "I've attached a one-page summary.")
     parts.append(f"{_custom_text(c, 'cta_question', company)} {_custom_text(c, 'cta_rest', company)}".strip())
     parts += [build_signature(get_sender()),
               "P.S. If this isn't relevant, just reply \"no thanks\" and I won't get in touch again."]
@@ -3027,6 +3109,8 @@ def build_combo_pitch(lead: "ScrapedLead", vertical_key: str, include_attachment
 def get_sender() -> Dict[str, str]:
     sender = dict(SENDER_DEFAULTS)
     sender.update({k: v for k, v in st.session_state.get("sender_profile", {}).items() if v})
+    if BRAND_OVERRIDE:  # Sending as another brand: its own contact details, never the SY ones
+        sender.update({k: BRAND_OVERRIDE.get(k, "") for k in ("phone", "email", "website", "address")})
     if looks_like_company_name(sender.get("name", "")):
         sender["name"] = ""  # Sign as the company, never "I'm SYComms from SY Communications"
     return sender
@@ -3359,9 +3443,11 @@ def _email_branded_html(body: str, subject: str = "") -> str:
     sig_html = ""
     if sig_lines:
         closing, rest_lines = sig_lines[0], sig_lines[1:]
-        name_lines = [l for l in rest_lines if l.strip() != SENDER_COMPANY and "|" not in l and "www." not in l]
-        contact = next((l for l in rest_lines if "|" in l), "")
-        site = next((l for l in rest_lines if "www." in l), "")
+        _is_site = lambda l: bool(re.match(r"^(https?://)?(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(/\S*)?$", l.strip().lower()))
+        name_lines = [l for l in rest_lines if l.strip() != SENDER_COMPANY and "|" not in l and "@" not in l
+                      and not _is_site(l)]
+        contact = next((l for l in rest_lines if "|" in l or "@" in l), "")
+        site = next((l for l in rest_lines if _is_site(l) and "@" not in l), "")
         who = "".join(
             f'<div style="{font};font-size:{15 if i == 0 else 13}px;font-weight:{700 if i == 0 else 400};'
             f'color:{purple if i == 0 else "#4b5563"}">{e(l)}</div>' for i, l in enumerate(name_lines))
@@ -3380,9 +3466,9 @@ def _email_branded_html(body: str, subject: str = "") -> str:
     header = (
         f'<tr><td bgcolor="{purple}" style="background:{purple};padding:22px 36px;border-radius:12px 12px 0 0">'
         f'<div style="{font};font-size:20px;font-weight:800;color:#ffffff;letter-spacing:.2px">'
-        f'SY <span style="color:{teal}">Communications</span></div>'
+        f'{e(BRAND_WORD1)} <span style="color:{teal}">{e(BRAND_WORD2)}</span></div>'
         f'<div style="{font};font-size:12px;color:#c9c3ec;margin-top:3px">'
-        f'{"CCTV, broadband, networking &amp; business phones" if is_security() or active_custom() else "Business phones that work with your software"}</div>'
+        f'{BRAND_TAGLINE or ("CCTV, broadband, networking &amp; business phones" if is_security() or active_custom() else "Business phones that work with your software")}</div>'
         f'</td></tr>'
         f'<tr><td height="4" bgcolor="{teal}" style="background:{teal};font-size:0;line-height:0">&nbsp;</td></tr>'
         f'<tr><td style="padding:28px 0 0 0;font-size:0;line-height:0">&nbsp;</td></tr>'
@@ -3973,6 +4059,12 @@ def create_broadband_offer_pdf(lead: Optional[ScrapedLead]) -> bytes:
 
 def campaign_overview_pdf(lead: Optional[ScrapedLead], vertical_key: str) -> bytes:
     """The PDF attached on the Zoho leads page: per campaign, or the usual sector overview."""
+    if active_custom().get("pdf_file"):
+        _pf = os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__") or "app.py")),
+                           active_custom()["pdf_file"])
+        if os.path.exists(_pf):
+            with open(_pf, "rb") as fh:
+                return fh.read()
     if active_custom():
         return create_custom_pdf(lead)
     if campaign_key() == "cctv":
@@ -4812,10 +4904,11 @@ class ZohoCRM:
 
     def leads(self, statuses: List[str], available: Dict[str, Any],
               sources: Optional[List[str]] = None, email_only: bool = False,
-              order_by: str = "Created_Time") -> List[Dict[str, Any]]:
+              order_by: str = "Created_Time", extra_fields: Optional[List[str]] = None) -> List[Dict[str, Any]]:
         """All leads in the given statuses (and Lead Sources, if any picked), up to ZOHO_MAX_LEADS, via COQL.
         NO_VALUE in either list also includes leads where that field is blank."""
         fields = [f for f in ZOHO_LEAD_FIELDS if not available or f in available]
+        fields += [f for f in (extra_fields or []) if f and f not in fields and (not available or f in available)]
 
         def _cond(field: str, picked: List[str]) -> str:
             real = [x for x in picked if x != NO_VALUE]
@@ -5256,6 +5349,14 @@ if st.session_state.get("w_campaign") not in CAMPAIGNS:  # e.g. a news campaign 
 _cur_view = st.session_state.get("w_view") or st.session_state.get("view") or st.query_params.get("view")
 _LOG_CK = "telecoms" if _cur_view == "survey" else campaign_key()
 SENT_LOG = SentLog(CAMPAIGNS[_LOG_CK]["log_secret"], CAMPAIGNS[_LOG_CK]["log_file"], CAMPAIGNS[_LOG_CK]["log_local"])
+_brand = (CAMPAIGNS.get(_LOG_CK) or {}).get("brand")
+if _brand:  # e.g. Call Scope campaigns: everything this run is in that brand
+    BRAND_OVERRIDE = dict(_brand)
+    SENDER_COMPANY = _brand["company"]
+    BRAND_WORD1, BRAND_WORD2, BRAND_TAGLINE = _brand["word1"], _brand["word2"], _brand["tagline"]
+    SENDER_DEFAULTS = dict(SENDER_DEFAULTS, phone=_brand["phone"], email=_brand["email"], website=_brand["website"],
+                           address=_brand["address"], title="")
+    BRAND_PURPLE, BRAND_PURPLE_2, BRAND_TEAL = _brand["primary"], _brand["primary2"], _brand["accent"]
 if st.session_state.get("sent_log_campaign") != _LOG_CK:  # Campaign switched: load that campaign's log
     st.session_state.pop("sent_log_data", None)
     st.session_state["sent_log_campaign"] = _LOG_CK
@@ -6765,7 +6866,8 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
             else:
                 if active_custom():
                     _ac = active_custom()
-                    note = (f"News campaign '{_ac.get('name')}' emailed by {who} via Lead Revival on {stamp}."
+                    note = (f"{'Campaign' if _ac.get('crm_key') else 'News campaign'} '{_ac.get('name')}' emailed by {who}"
+                            f" via Lead Revival on {stamp}."
                             + (f"\nBased on: {_ac.get('source_title')} ({_ac.get('source_url')})" if _ac.get("source_title") else "")
                             + f"\nTo: {to}\nSubject: {item['subject']}"
                             + ("\n(Summary PDF attached)" if st.session_state["opt_attach"] else ""))
@@ -8652,7 +8754,8 @@ with col_left:
                 with st.spinner("Pulling leads from Zoho CRM…"):
                     try:
                         recs = ZOHO.leads(chosen_statuses, st.session_state["zoho_fields"], chosen_sources, email_only,
-                                          order_by="Modified_Time" if CLEANSE_MODE else "Created_Time")
+                                          order_by="Modified_Time" if CLEANSE_MODE else "Created_Time",
+                                          extra_fields=[get_tag_settings().get("crm_field") or ""])
                         load_error = None
                     except ZohoError as exc:
                         recs, load_error = [], str(exc)
@@ -8808,6 +8911,18 @@ with col_left:
                 st.caption(f"🧸 {sum(1 for r in recs_all if is_nursery_lead(r)):,} of the loaded leads look like"
                            " nurseries or childcare.")
             match_only = False
+            if campaign().get("crm_match"):
+                _fm = st.session_state.get("zoho_fields") or {}
+                _opts = [""] + sorted(_fm)
+                _cur = get_tag_settings().get("crm_field") or ""
+
+                def _save_crm_field() -> None:
+                    save_tag_setting("crm_field", st.session_state.get("f_crm_field") or "")
+                st.session_state.setdefault("f_crm_field", _cur if _cur in _opts else "")
+                st.selectbox("Zoho field that holds the lead's CRM", _opts, key="f_crm_field", on_change=_save_crm_field,
+                             format_func=lambda f: f or "(search all the lead's fields)",
+                             help="Pick the field your bought-in data puts the CRM in, then click Load leads again."
+                                  " Shared with everyone using the app.")
             _cw = [w for w in (campaign().get("lead_words") or []) if str(w).strip()] if campaign().get("custom") else []
             _csec = campaign().get("ch_sector") if campaign().get("custom") else None
 
@@ -9502,6 +9617,10 @@ def render_zoho_send_panel(ready_sel: List[str], log_now: Dict[str, Any]) -> Non
             pop = st.popover(label, **pop_kwargs)
         with pop:
             sender, status, _ = zoho_send_choice()
+            if BRAND_OVERRIDE and sender and BRAND_OVERRIDE.get("domain", "") not in str(sender.get("email", "")).lower():
+                st.warning(f"This campaign is from {BRAND_OVERRIDE['company']}, so send it from a"
+                           f" {BRAND_OVERRIDE['domain']} address (e.g. {BRAND_OVERRIDE['email']}). If it isn't in the"
+                           " Send from list, add it as a verified From address in Zoho first.")
             if prepare_only:
                 st.markdown(f"Update **{len(ids)} leads** in Zoho and add each pitch as a note? Nothing is emailed.")
             else:
