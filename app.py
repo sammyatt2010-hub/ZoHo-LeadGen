@@ -2659,7 +2659,7 @@ CALLSCOPE_BRAND = {
     "tagline": "Call recording, AI scoring &amp; CRM integration",
     "email": "hello@callscope.co.uk", "website": "callscope.co.uk", "phone": "", "address": "",
     "domain": "callscope.co.uk",
-    "primary": (11, 21, 48), "primary2": (22, 34, 74), "accent": (34, 195, 238),
+    "primary": (11, 21, 48), "primary2": (22, 34, 74), "accent": (121, 113, 234),  # Call Scope logo purple
 }
 # One block per CRM. The two-pager PDF lives in assets/crm/ (made with the Call Scope two-pager template).
 CRM_CAMPAIGNS: Dict[str, Dict[str, Any]] = {
@@ -2690,6 +2690,38 @@ CRM_CAMPAIGNS: Dict[str, Dict[str, Any]] = {
                   "Managers: coaching scores", "Owners: a full call history"],
     },
 }
+
+
+def _estate_crm(crm: str, words: List[str], exact: Optional[List[str]] = None, why: str = "") -> Dict[str, Any]:
+    """An estate & lettings CRM campaign, worded like the Street one."""
+    slug = crm.replace(" ", "_")
+    return {
+        "crm": crm, "emoji": "🏠", "sector": "estate and lettings agents",
+        "match_words": words, "exact_words": exact or [],
+        "pdf_file": f"assets/crm/Call_Scope_for_{slug}.pdf",
+        "intro": f"We work with estate and lettings agents that run on {crm}.",
+        "why_text": why or (f"Call Scope integrates with {crm}. Every applicant, vendor and landlord call is recorded,"
+                            " assessed by AI and written onto the right record automatically, so nothing said on the"
+                            " phone gets lost."),
+        "list1": ["Caller's record pops up on screen", "Every call recorded & transcribed",
+                  "AI quality scores & summaries", "Notes & follow-ups logged for you"],
+        "list2": ["Negotiators: no lost applicants", "Valuations: every enquiry on record",
+                  "Managers: coaching scores", "Owners: a full call history"],
+    }
+
+
+CRM_CAMPAIGNS.update({
+    # "Alto" is an everyday word: only an exact CRM-field value, or a clearly Alto-specific phrase, counts
+    "alto": _estate_crm("Alto", ["alto software", "altosoftware", "alto crm", "zoopla alto"],
+                        exact=["alto", "alto software", "alto crm"]),
+    "reapit": _estate_crm("Reapit", ["reapit", "agencycloud", "agency cloud (reapit)"]),
+    "apex27": _estate_crm("Apex27", ["apex27", "apex 27"],
+                          why=("Call Scope integrates with Apex27 and adds AI to every call: each one is assessed,"
+                               " summarised and written onto the right record automatically, so nothing said on the"
+                               " phone gets lost.")),
+    "dezrez": _estate_crm("Dezrez", ["dezrez", "dez rez"]),
+    "expertagent": _estate_crm("Expert Agent", ["expert agent", "expertagent"]),
+})
 
 
 def _crm_campaign_entry(key: str, c: Dict[str, Any]) -> Dict[str, Any]:
@@ -3321,10 +3353,11 @@ def _email_branded_html(body: str, subject: str = "") -> str:
                 f'<strong style="color:#b45309">&#9200; BT switch-off: January 2027</strong><br>{e(block)}</td></tr></table></td></tr>')
             continue
         if _cc and _cc.get("why_text") and first == _cc["why_text"].strip():
+            _wb, _wl, _wt = ("#f1f0fd", "#c9c5f6", "#1f1b4d") if BRAND_OVERRIDE else ("#e6f7f5", "#9edfd6", "#0f4f48")
             rows.append(
                 f'<tr><td style="padding:2px 36px 18px 36px"><table role="presentation" width="100%" cellpadding="0" '
-                f'cellspacing="0" border="0"><tr><td style="background:#e6f7f5;border:1px solid #9edfd6;border-radius:8px;'
-                f'padding:14px 16px;{font};font-size:14px;line-height:1.55;color:#0f4f48">'
+                f'cellspacing="0" border="0"><tr><td style="background:{_wb};border:1px solid {_wl};border-radius:8px;'
+                f'padding:14px 16px;{font};font-size:14px;line-height:1.55;color:{_wt}">'
                 f'<strong style="color:{purple}">{e(_cc.get("why_title") or "Why it matters")}</strong><br>{e(block)}'
                 f'</td></tr></table></td></tr>')
             continue
