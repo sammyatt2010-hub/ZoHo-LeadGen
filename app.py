@@ -4815,7 +4815,12 @@ ZOHO_LEAD_FIELDS = [
 ]
 ZOHO_MAX_LEADS = 10000
 ZOHO_PAGE = 2000  # COQL maximum per call
-ZOHO_SEND_LIMIT = 100  # Zoho's Send Mail API allows 100 emails a day
+# Daily sending: Zoho's limit is 3,000 emails a day, shared by every user and app on the account. This app keeps to a
+# safer daily cap and sends in batches (both shared settings, changed on the Pick today's leads page).
+SEND_DAILY_OPTIONS = [500, 1000, 1500, 2000, 2500, 3000]
+SEND_DAILY_DEFAULT = 1500
+SEND_BATCH_OPTIONS = [50, 100, 250]
+SEND_BATCH_DEFAULT = 250
 ZOHO_SCOPE = ("ZohoCRM.modules.leads.ALL,ZohoCRM.modules.notes.CREATE,ZohoCRM.coql.READ,"
               "ZohoCRM.settings.fields.READ,ZohoCRM.org.READ,ZohoCRM.send_mail.leads.CREATE,"
               "ZohoCRM.Files.CREATE,ZohoCRM.settings.emails.READ,ZohoCRM.settings.tags.READ")
@@ -5588,8 +5593,10 @@ def _email_time(r: Dict[str, Any]) -> Optional[datetime]:
 def all_campaign_sends() -> Dict[str, List[Tuple[str, str, datetime]]]:
     """{lead id: [(campaign key, label, when emailed)]} across every campaign's log. Cached 5 minutes."""
     cached = st.session_state.get("all_sends_cache")
-    if not cached or time.time() - cached[0] > 300:
+    if (not cached or time.time() - cached[0] > 300
+            or (st.session_state.get("sent_today_others") or ("",))[0] != now_uk().date().isoformat()):
         out: Dict[str, List[Tuple[str, str, datetime]]] = {}
+        today_counts: Dict[str, int] = {}
         for k, c in _all_campaign_defs().items():
             if k == _LOG_CK:
                 continue  # The open campaign's log is read live below
@@ -5601,6 +5608,8 @@ def all_campaign_sends() -> Dict[str, List[Tuple[str, str, datetime]]]:
                 when = _email_time(r) if isinstance(r, dict) else None
                 if when:
                     out.setdefault(str(lid), []).append((k, c["label"], when))
+            today_counts[k] = _sent_today_in(data)
+        st.session_state["sent_today_others"] = (now_uk().date().isoformat(), today_counts)
         cached = (time.time(), out)
         st.session_state["all_sends_cache"] = cached
     out = {k: list(v) for k, v in cached[1].items()}
@@ -5954,11 +5963,59 @@ def run_crm_enrichment(
 # ------------------------------------------------------------------
 # SEND VIA ZOHO (phase 2): send, fill blanks, add a note, move the Lead Status on
 # ------------------------------------------------------------------
-def zoho_sent_today(log: Dict[str, Any]) -> int:
+def _sent_today_in(log: Dict[str, Any]) -> int:
+    """Emails one campaign's log shows as sent via Zoho today (pitches/notices plus follow-up surveys)."""
     today = now_uk().date().isoformat()
-    return sum(1 for r in log.values() if r.get("via") == "zoho" and str(r.get("sent_at", "")).startswith(today)) \
-        + sum(1 for r in log.values() if r.get("survey_kind") == "follow_up"
+    return sum(1 for r in log.values() if isinstance(r, dict) and r.get("via") == "zoho"
+               and str(r.get("sent_at", "")).startswith(today)) \
+        + sum(1 for r in log.values() if isinstance(r, dict) and r.get("survey_kind") == "follow_up"
               and str(r.get("survey_sent_at", "")).startswith(today))
+
+
+def zoho_sent_today(log: Dict[str, Any]) -> int:
+    """Emails sent via Zoho today by this app, across every campaign (the open one read live, others cached 5 min)."""
+    all_campaign_sends()  # Refreshes the other campaigns' counts when stale
+    others = st.session_state.get("sent_today_others") or (None, {})
+    other_total = sum(others[1].values()) if others[0] == now_uk().date().isoformat() else 0
+    return other_total + _sent_today_in(log)
+
+
+def _setting_int(key: str, options: List[int], default: int) -> int:
+    try:
+        v = int(get_tag_settings().get(key, default))
+    except (TypeError, ValueError):
+        v = default
+    return v if v in options else default
+
+
+def daily_send_cap() -> int:
+    return _setting_int("send_daily_cap", SEND_DAILY_OPTIONS, SEND_DAILY_DEFAULT)
+
+
+def send_batch_cap() -> int:
+    return _setting_int("send_batch_cap", SEND_BATCH_OPTIONS, SEND_BATCH_DEFAULT)
+
+
+def send_allowance(log: Dict[str, Any], wanted: int) -> Tuple[int, int, str]:
+    """(sent today, how many this send may go, warning or ''). Keeps to the daily cap and the batch size."""
+    sent_today, cap, batch = zoho_sent_today(log), daily_send_cap(), send_batch_cap()
+    left_today = max(0, cap - sent_today)
+    allow = min(left_today, batch)
+    msg = ""
+    if wanted > allow:
+        if left_today <= batch:
+            msg = (f"Today's limit is {cap:,} emails and {sent_today:,} have gone, so only {allow:,} can be sent"
+                   " now. The rest can go tomorrow." if allow else
+                   f"Today's limit of {cap:,} emails has been reached. Sending starts again tomorrow.")
+        else:
+            msg = (f"Emails go in batches of up to {batch:,}, so the first {batch:,} will be sent now. Send the"
+                   " next batch once this one finishes.")
+    return sent_today, allow, msg
+
+
+def send_count_caption(sent_today: int) -> str:
+    return (f"Sent via Zoho today (all campaigns): {sent_today:,} of {daily_send_cap():,} ·"
+            f" batches of up to {send_batch_cap():,}.")
 
 
 def zoho_senders() -> Tuple[List[Dict[str, Any]], Optional[str]]:
@@ -6643,11 +6700,9 @@ def render_survey_outreach() -> None:
         components.html(_email_body_html(body, subj), height=760, scrolling=True)
 
     log = get_sent_log()
-    sent_today = zoho_sent_today(log)
-    left = max(0, ZOHO_SEND_LIMIT - sent_today)
-    if len(chosen) > left:
-        st.warning(f"Zoho allows {ZOHO_SEND_LIMIT} emails a day and {sent_today} have gone today, so only the first {left}"
-                   " will be sent.")
+    sent_today, left, _lim_msg = send_allowance(log, len(chosen))
+    if _lim_msg:
+        st.warning(_lim_msg)
         chosen = chosen[:left]
     label = f"✉️  Send to {len(chosen)} {'lead' if len(chosen) == 1 else 'leads'}"
     try:
@@ -6667,7 +6722,7 @@ def render_survey_outreach() -> None:
             ss["sv_new_start"], ss["sv_new_on"] = 0, False
             ss["sv_new_ver"] = ss.get("sv_new_ver", 0) + 1
             st.rerun()
-    st.caption(f"Sent via Zoho today: {sent_today} of {ZOHO_SEND_LIMIT}.")
+    st.caption(send_count_caption(sent_today))
 
 
 def render_survey_followups() -> None:
@@ -6793,10 +6848,9 @@ def render_survey_followups() -> None:
     st.selectbox("Send from", list(range(len(senders))), key="sv_from",
                  format_func=lambda i: f"{senders[i].get('user_name') or ''} <{senders[i]['email']}>".strip()
                  + (" · org address" if senders[i].get("type") == "org_email" else ""))
-    sent_today = zoho_sent_today(log)
-    left = max(0, ZOHO_SEND_LIMIT - sent_today)
-    if len(chosen) > left:
-        st.warning(f"Zoho allows {ZOHO_SEND_LIMIT} emails a day and {sent_today} have gone today, so only the first {left} will be sent.")
+    sent_today, left, _lim_msg = send_allowance(log, len(chosen))
+    if _lim_msg:
+        st.warning(_lim_msg)
         chosen = chosen[:left]
     label = f"📋  Send the survey to {len(chosen)} {'lead' if len(chosen) == 1 else 'leads'}"
     try:
@@ -6818,7 +6872,7 @@ def render_survey_followups() -> None:
             send_surveys(targets, frm, follow_up=True, origin="survey")
             st.session_state["sv_batch_start"], st.session_state["sv_batch_on"] = 0, False
             st.rerun()
-    st.caption(f"Sent via Zoho today: {sent_today} of {ZOHO_SEND_LIMIT}.")
+    st.caption(send_count_caption(sent_today))
 
 
 def survey_sector_plural(vertical: Optional[str]) -> str:
@@ -6861,6 +6915,11 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
     """Sends each lead's email through Zoho (or just prepares it), then fills blank fields and adds a note.
     Results go into st.session_state['zoho_push_result'] for display after the rerun."""
     done, problems = [], []
+    if not prepare_only:  # Safety net: never past today's limit or the batch size, whichever page sent it
+        _sent, _allow, _msg = send_allowance(get_sent_log(), len(ids))
+        if len(ids) > _allow:
+            problems.append(f"{len(ids) - _allow} not sent: {_msg}")
+            ids = list(ids)[:_allow]
     sent_changes: Dict[str, Optional[Dict[str, Any]]] = {}
     who = get_sender().get("name") or "Lead Revival"
     stamp = now_uk().strftime("%d %b %Y %H:%M")
@@ -8970,6 +9029,24 @@ with col_left:
                              format_func=lambda d: "Off: allow back-to-back campaigns" if d == 0 else f"{d} days",
                              help="A lead emailed by any campaign in this app isn't emailed by a different campaign until"
                                   " this many days have passed. Shared with everyone using the app.")
+            g5, g6 = st.columns(2)
+            with g5:
+                def _save_daily() -> None:
+                    save_tag_setting("send_daily_cap", int(st.session_state["f_send_daily"]))
+                st.session_state.setdefault("f_send_daily", daily_send_cap())
+                st.selectbox("Daily email limit (all campaigns)", SEND_DAILY_OPTIONS, key="f_send_daily",
+                             on_change=_save_daily, format_func=lambda n: f"{n:,} a day",
+                             help="The most this app sends via Zoho in a day, across every campaign and everyone"
+                                  " using it. Zoho's own limit is 3,000 a day, shared with the other apps, so keeping"
+                                  " to about 1,500 leaves room for everything else. Shared with everyone.")
+            with g6:
+                def _save_batch() -> None:
+                    save_tag_setting("send_batch_cap", int(st.session_state["f_send_batch"]))
+                st.session_state.setdefault("f_send_batch", send_batch_cap())
+                st.selectbox("Most emails per send", SEND_BATCH_OPTIONS, key="f_send_batch", on_change=_save_batch,
+                             format_func=lambda n: f"{n:,} at a time",
+                             help="Each click of Send goes out in a batch of up to this many. Steady batches are"
+                                  " kinder to the sending domain's reputation. Shared with everyone.")
             sends_all = all_campaign_sends()
             with g3:
                 other_mode = st.selectbox(
@@ -9685,12 +9762,10 @@ def render_zoho_send_panel(ready_sel: List[str], log_now: Dict[str, Any]) -> Non
         if survey and not survey_form_url():
             st.warning("The survey form link isn't set up yet: add SURVEY_FORM_URL to this app's Secrets.")
             return
-        sent_today = zoho_sent_today(log_now)
-        left = max(0, ZOHO_SEND_LIMIT - sent_today)
         ids = [c for c in ready_sel if not queue[c]["lead"].email_opt_out]
-        if not prepare_only and len(ids) > left:
-            st.warning(f"Zoho allows {ZOHO_SEND_LIMIT} emails a day and {sent_today} have gone today,"
-                       f" so only the first {left} will be sent.")
+        sent_today, left, _lim_msg = send_allowance(log_now, len(ids))
+        if not prepare_only and _lim_msg:
+            st.warning(_lim_msg)
             ids = ids[:left]
         label = (f"📝  Prepare {len(ids)} in Zoho" if prepare_only
                  else f"📋  Send the survey to {len(ids)} via Zoho" if survey
@@ -9717,7 +9792,7 @@ def render_zoho_send_panel(ready_sel: List[str], log_now: Dict[str, Any]) -> Non
                          key="zs_confirm", **FULL_WIDTH):
                 push_to_zoho(ids, sender, status, prepare_only, survey=survey, intro=survey_intro)
                 st.rerun()
-        st.caption(f"Sent via Zoho today: {sent_today} of {ZOHO_SEND_LIMIT}.")
+        st.caption(send_count_caption(sent_today))
 
 
 def _group_title(emoji: str, title: str, count: int, tone: str) -> None:
