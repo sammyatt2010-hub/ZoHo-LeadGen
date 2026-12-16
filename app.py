@@ -2654,6 +2654,43 @@ CAMPAIGNS: Dict[str, Dict[str, Any]] = {
         "pdf_prefix": "SY_Communications_nursery_CCTV",
     },
 }
+# 💻 IT support: a general pitch for every lead (no matching needed), sent as SY Comms with a one-page overview
+CAMPAIGNS["it"] = {
+    "label": "💻 IT support pitch",
+    "short": "IT support pitch",
+    "tag": _early_secret("IT_TAG", "IT Support Pitch"),
+    "log_secret": "GITHUB_CRM_IT_LOG_PATH", "log_file": "crm_it_support_sent_log.json",
+    "log_local": ".crm_it_support_sent_log.json",
+    "hero": "IT support pitch: Microsoft 365, helpdesk support, cyber security and networks, from the same team that"
+            " looks after phones and broadband. Offers a 15-minute call, with a one-page overview attached.",
+    "pdf_prefix": "SY_Communications_IT_support",
+    "custom": True, "it_pitch": True, "name": "IT support", "emoji": "💻",
+    "subject": "{company}: IT support from the team behind your phones and broadband",
+    "intro": "As well as phones, broadband and CCTV, we look after IT for local businesses.",
+    "why_title": "One team for your IT and comms",
+    "why_text": ("Most small businesses juggle a phone provider, a broadband provider and an IT company, and when"
+                 " something stops working each one points at the other. We look after all of it, so there's one"
+                 " number to call and one team that gets it fixed."),
+    "list1_intro": "What we look after:",
+    "list1": ["Microsoft 365: email, Teams & licences", "Helpdesk support, remote & on site",
+              "Cyber security & backups", "Office networks & Wi-Fi"],
+    "list2_intro": "What you get:",
+    "list2": ["One number for IT, phones & broadband", "Quick, friendly help",
+              "Security set up properly", "Plain English, no jargon"],
+    "cta_question": "Would a quick 15-minute call be useful, to see where we could take some IT hassle off your plate?",
+    "cta_rest": "Just reply with a good time and we'll give you a ring.",
+    "button": "Book a 15-minute call",
+    "talking_point": "IT support pitch: Microsoft 365, helpdesk, cyber security, networks & Wi-Fi. Offer a 15-minute call.",
+    "lead_words": [], "ch_sector": "", "source_title": "",
+    "pdf_title": "IT support for your business",
+    "pdf_points_intro": "Sound familiar?",
+    "pdf_points": [
+        {"title": "Waiting for help", "text": "Staff stuck while an IT problem waits days for someone to look at it."},
+        {"title": "Too many suppliers", "text": "Phones, broadband and IT with different firms, each blaming the other."},
+        {"title": "Security worries", "text": "Not sure your backups, passwords and devices are as safe as they should be."},
+    ],
+    "attach_line": "I've attached a one-page overview of our IT support.",
+}
 CALLSCOPE_BRAND = {
     "company": "Call Scope", "word1": "Call", "word2": "Scope",
     "tagline": "Call recording, AI scoring &amp; CRM integration",
@@ -2801,12 +2838,14 @@ def _crm_campaign_entry(key: str, c: Dict[str, Any]) -> Dict[str, Any]:
 
 for _k, _c in CRM_CAMPAIGNS.items():
     CAMPAIGNS[f"crm_{_k}"] = _crm_campaign_entry(_k, _c)
-SECURITY_CAMPAIGNS = ("cctv", "broadband", "combo", "nursery")
+SECURITY_CAMPAIGNS = ("cctv", "broadband", "combo", "nursery", "it")
 CAMPAIGN_HINTS = {
     "cctv": "📹 Emails explain the Hikvision CCTV issue and offer a free security check.",
     "broadband": "🌐 Emails offer 25% off a second broadband line and a free fraud-monitored router."
                  " Tick 'Only leads sent the CCTV notice' below to send it as a follow-up.",
     "combo": "🛡 One email: the CCTV notice plus the second broadband offer, with a two-page PDF.",
+    "it": "💻 A general IT support pitch (Microsoft 365, helpdesk, cyber security, networks) for any lead, offering a"
+          " 15-minute call, with a one-page overview. Goes to every loaded lead, within the daily limit.",
     **{f"crm_{k}": (f"{c['emoji']} Sent as Call Scope to leads whose data says they use {c['crm']}, with the"
                     " two-page overview attached. 'Only matching leads' is on below.") for k, c in CRM_CAMPAIGNS.items()},
     "nursery": "🧸 A simple CCTV offer for nurseries, in line with the new early years guidance, with a free site"
@@ -3553,7 +3592,7 @@ def _email_branded_html(body: str, subject: str = "") -> str:
         f'<div style="{font};font-size:20px;font-weight:800;color:#ffffff;letter-spacing:.2px">'
         f'{e(BRAND_WORD1)} <span style="color:{teal}">{e(BRAND_WORD2)}</span></div>'
         f'<div style="{font};font-size:12px;color:#c9c3ec;margin-top:3px">'
-        f'{BRAND_TAGLINE or ("CCTV, broadband, networking &amp; business phones" if is_security() or active_custom() else "Business phones that work with your software")}</div>'
+        f'{BRAND_TAGLINE or ("IT support, business phones, broadband &amp; CCTV" if campaign_key() == "it" else "CCTV, broadband, networking &amp; business phones" if is_security() or active_custom() else "Business phones that work with your software")}</div>'
         f'</td></tr>'
         f'<tr><td height="4" bgcolor="{teal}" style="background:{teal};font-size:0;line-height:0">&nbsp;</td></tr>'
         f'<tr><td style="padding:28px 0 0 0;font-size:0;line-height:0">&nbsp;</td></tr>'
@@ -3859,7 +3898,7 @@ def _sy_pdf_header(pdf: FPDF, title: str, lead: Optional[ScrapedLead]) -> None:
     pdf.set_xy(L + 18, 21)
     pdf.set_font("Helvetica", "", 9)
     pdf.set_text_color(190, 184, 230)
-    pdf.cell(100, 5, "CCTV, broadband, networking & business phones")
+    pdf.cell(100, 5, "IT support, business phones, broadband & CCTV" if campaign_key() == "it" else "CCTV, broadband, networking & business phones")
     pdf.set_xy(L, 31)
     pdf.set_font("Helvetica", "B", 13)
     pdf.set_text_color(255, 255, 255)
@@ -5960,6 +5999,56 @@ def run_crm_enrichment(
     st.rerun()  # Redraw so the table hides what was just worked
 
 
+def quick_crm_lead(rec: Dict[str, Any], vertical: str) -> ScrapedLead:
+    """A Zoho lead as it stands, with no web lookups: for big sends to leads that already have an email."""
+    company = (rec.get("Company") or _full_name(rec) or "Unknown company").strip()
+    crm_email = clean_email(rec.get("Email") or "") if rec.get("Email") else None
+    phones = []
+    for raw in (rec.get("Phone"), rec.get("Mobile")):
+        ph = normalise_uk_phone(raw or "") or (raw or "").strip()
+        if ph and ph not in phones:
+            phones.append(ph)
+    town, postcode = (rec.get("City") or "").strip(), (rec.get("Zip_Code") or "").strip()
+    site = (rec.get("Website") or "").strip()
+    return ScrapedLead(
+        company_name=company, sector_guess=vertical,
+        registered_address=", ".join(p for p in [rec.get("Street"), town, postcode] if p) or None,
+        website_url=site or None, website_confidence="From CRM" if site else None,
+        phones_found=phones[:5], emails_found=[crm_email] if crm_email else [],
+        discovery_notes=["Queued straight from Zoho (no enrichment): uses the email already on the lead"],
+        contact_name=_full_name(rec) if (rec.get("First_Name") or "").strip() else None,
+        contact_role=(rec.get("Designation") or "").strip() or None,
+        contact_email=crm_email, crm_id=str(rec.get("id")), crm_status=rec.get("Lead_Status"),
+        crm_source=rec.get("Lead_Source"), crm_industry=rec.get("Industry"), crm_created=rec.get("Created_Time"),
+        crm_original={k: rec.get(k) for k in ZOHO_LEAD_FIELDS}, email_opt_out=bool(rec.get("Email_Opt_Out")),
+    )
+
+
+def has_zoho_email(rec: Dict[str, Any]) -> bool:
+    return bool(rec.get("Email") and clean_email(rec.get("Email") or "")) and not rec.get("Email_Opt_Out")
+
+
+def queue_without_enrichment(recs: List[Dict[str, Any]],
+                             sector_for: Callable[[Dict[str, Any]], Tuple[str, bool]]) -> None:
+    """Adds leads that already have an email in Zoho straight to Ready to email, in the table's order."""
+    added = 0
+    first = None
+    for rec in recs:
+        if not has_zoho_email(rec):
+            continue
+        lead = quick_crm_lead(rec, sector_for(rec)[0])
+        add_to_queue(lead, lead.sector_guess)
+        added += 1
+        first = first or str(rec.get("id"))
+    if first:
+        st.session_state["current_cn"] = first
+        st.session_state["current_cn_select"] = first
+    st.session_state["enrich_flash"] = [("success", f"{added:,} {'lead' if added == 1 else 'leads'} added to Ready to"
+                                                    " email, using the email already in Zoho.")] if added else \
+        [("warning", "None of those leads has an email address in Zoho.")]
+    st.rerun()
+
+
 # ------------------------------------------------------------------
 # SEND VIA ZOHO (phase 2): send, fill blanks, add a note, move the Lead Status on
 # ------------------------------------------------------------------
@@ -7010,7 +7099,7 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
             else:
                 if active_custom():
                     _ac = active_custom()
-                    note = (f"{'Campaign' if _ac.get('crm_key') else 'News campaign'} '{_ac.get('name')}' emailed by {who}"
+                    note = (f"{'Campaign' if (_ac.get('crm_key') or _ac.get('it_pitch')) else 'News campaign'} '{_ac.get('name')}' emailed by {who}"
                             f" via Lead Revival on {stamp}."
                             + (f"\nBased on: {_ac.get('source_title')} ({_ac.get('source_url')})" if _ac.get("source_title") else "")
                             + f"\nTo: {to}\nSubject: {item['subject']}"
@@ -9217,6 +9306,14 @@ with col_left:
                                  help="Finds contacts for the next batch in the order shown, then sorts them into"
                                       " Ready to email / No email below. Tomorrow's batch carries on from here."):
                         batch_to_run = fresh[:batch_size]
+                    _with_email = [r for r in fresh if has_zoho_email(r)]
+                    _n_quick = min(len(_with_email), send_batch_cap())
+                    if st.button(f"📬 Queue the next {_n_quick:,} with an email in Zoho (no enrichment)",
+                                 disabled=not _with_email, **FULL_WIDTH, key="quick_queue_next",
+                                 help="For big sends: skips the website and Companies House lookups and uses the email"
+                                      " already on each Zoho lead, so a whole batch is ready to send in seconds."
+                                      f" {len(_with_email):,} fresh leads in this view have one."):
+                        queue_without_enrichment(_with_email[:_n_quick], sector_for)
                 else:
                     n_sel = len(selected)
                     first_name = selected[0].get("Company") or _full_name(selected[0])
@@ -9250,6 +9347,11 @@ with col_left:
                     else:
                         if st.button(f"Enrich {min(n_sel, MAX_BATCH)} leads & add to review", type="primary", **FULL_WIDTH):
                             batch_to_run = selected[:MAX_BATCH]
+                        _sel_email = [r for r in selected if has_zoho_email(r)][:send_batch_cap()]
+                        if st.button(f"📬 Queue {len(_sel_email):,} with an email in Zoho (no enrichment)",
+                                     disabled=not _sel_email, **FULL_WIDTH, key="quick_queue_sel",
+                                     help="Uses the email already on each Zoho lead, with no website lookups."):
+                            queue_without_enrichment(_sel_email, sector_for)
 
                 if batch_to_run:
                     run_crm_enrichment(
