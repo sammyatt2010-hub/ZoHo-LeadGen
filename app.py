@@ -4862,7 +4862,8 @@ SEND_BATCH_OPTIONS = [50, 100, 250]
 SEND_BATCH_DEFAULT = 250
 ZOHO_SCOPE = ("ZohoCRM.modules.leads.ALL,ZohoCRM.modules.notes.CREATE,ZohoCRM.coql.READ,"
               "ZohoCRM.settings.fields.READ,ZohoCRM.org.READ,ZohoCRM.send_mail.leads.CREATE,"
-              "ZohoCRM.Files.CREATE,ZohoCRM.settings.emails.READ,ZohoCRM.settings.tags.READ")
+              "ZohoCRM.Files.CREATE,ZohoCRM.settings.emails.READ,ZohoCRM.settings.tags.READ,"
+              "ZohoCRM.modules.accounts.READ,ZohoCRM.modules.contacts.READ")
 ZOHO_FIELD_API = {"Website": "Website", "Phone": "Phone", "Email": "Email",
                   "First Name": "First_Name", "Last Name": "Last_Name", "Title": "Designation"}
 
@@ -5061,6 +5062,22 @@ class ZohoCRM:
                 if out:  # Keep what we have if a later page fails
                     break
                 raise
+            if not body:
+                break
+            out.extend(body.get("data") or [])
+            if not (body.get("info") or {}).get("more_records"):
+                break
+            offset += ZOHO_PAGE
+        return out
+
+    def records(self, module: str, fields: List[str], where: str, cap: int = 20000) -> List[Dict[str, Any]]:
+        """Every record of a module (e.g. Accounts, Contacts) with these fields, via COQL, newest first."""
+        out: List[Dict[str, Any]] = []
+        offset = 0
+        while offset < cap:
+            query = (f"select {', '.join(fields)} from {module} where {where} "
+                     f"order by Modified_Time desc limit {offset}, {ZOHO_PAGE}")
+            body = self._request("POST", "/crm/v8/coql", json={"select_query": query})
             if not body:
                 break
             out.extend(body.get("data") or [])
@@ -6551,6 +6568,143 @@ def fetch_lead_tag_list() -> str:
     return " ".join(notes)
 
 
+# ---- Existing customers: never emailed as leads (SY Comms, SY Plus and SW Telecoms customers all live in Zoho) ----
+# Shared or our own email domains never count as "the customer's domain"
+SHARED_EMAIL_DOMAINS = FREE_MAIL_DOMAINS | {
+    "outlook.co.uk", "msn.com", "mail.com", "protonmail.com", "proton.me", "ymail.com", "rocketmail.com",
+    "plus.net", "plusnet.com", "ntlworld.com", "blueyonder.co.uk", "tiscali.co.uk", "zen.co.uk", "aol.co.uk",
+    "onmicrosoft.com", "sycomms.co.uk", "syplus.co.uk", "southwalestelecoms.co.uk", "callscope.co.uk",
+    "novalinkhardware.co.uk", "mypaconnect.co.uk",
+}
+_CO_WORDS = re.compile(r"\b(ltd|limited|plc|llp|llc|inc|the|uk|co|and)\b")
+
+
+def _norm_company(name: str) -> str:
+    s = re.sub(r"[^a-z0-9 ]+", " ", str(name or "").lower().replace("&", " and "))
+    s = " ".join(_CO_WORDS.sub(" ", s).split())
+    return s if len(s.replace(" ", "")) >= 4 else ""
+
+
+def _domain_of(value: str) -> str:
+    v = str(value or "").strip().lower()
+    if "@" in v:
+        v = v.split("@")[-1]
+    v = re.sub(r"^[a-z]+://", "", v).split("/")[0].split("?")[0]
+    v = v[4:] if v.startswith("www.") else v
+    if not v or "." not in v or v in SHARED_EMAIL_DOMAINS or v.endswith(".onmicrosoft.com"):
+        return ""
+    return v
+
+
+def _norm_phone(value: str) -> str:
+    d = re.sub(r"\D", "", str(value or ""))
+    if d.startswith("44"):
+        d = "0" + d[2:]
+    return d[-10:] if len(d) >= 10 else ""
+
+
+def customer_index(force: bool = False) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Emails, email/web domains, company names and phone numbers of every Zoho Account and Contact.
+    Cached for an hour. Returns (index, error)."""
+    cached = st.session_state.get("customer_index")
+    if cached and not force and time.time() - cached[0] < 3600:
+        return cached[1], cached[2]
+    idx: Dict[str, Any] = {"emails": set(), "domains": set(), "names": set(), "phones": set(), "accounts": 0, "contacts": 0}
+    err = None
+    plans = (("Accounts", [["Account_Name", "Phone", "Website"], ["Account_Name", "Phone"], ["Account_Name"]],
+              "Account_Name is not null"),
+             ("Contacts", [["Email", "Secondary_Email", "Phone", "Mobile"], ["Email", "Phone"], ["Email"]],
+              "Last_Name is not null"))
+    for module, field_sets, where in plans:
+        rows, last_exc = None, None
+        for fields in field_sets:  # Fall back if a field isn't in this Zoho
+            try:
+                rows = ZOHO.records(module, fields, where)
+                break
+            except ZohoError as exc:
+                last_exc = exc
+                if "permission" in str(exc).lower() or "scope" in str(exc).lower():
+                    break
+        if rows is None:
+            err = f"{module}: {last_exc}"
+            continue
+        idx["accounts" if module == "Accounts" else "contacts"] = len(rows)
+        for r in rows:
+            for f in ("Email", "Secondary_Email"):
+                e = clean_email(r.get(f) or "") if r.get(f) else None
+                if e:
+                    idx["emails"].add(e.lower())
+                    if _domain_of(e):
+                        idx["domains"].add(_domain_of(e))
+            if _domain_of(r.get("Website") or ""):
+                idx["domains"].add(_domain_of(r.get("Website") or ""))
+            if _norm_company(r.get("Account_Name") or ""):
+                idx["names"].add(_norm_company(r.get("Account_Name") or ""))
+            for f in ("Phone", "Mobile"):
+                if _norm_phone(r.get(f) or ""):
+                    idx["phones"].add(_norm_phone(r.get(f) or ""))
+    if not (idx["accounts"] or idx["contacts"]) and err:
+        return idx, err
+    st.session_state["customer_index"] = (time.time(), idx, err)
+    return idx, err
+
+
+def customer_match(idx: Dict[str, Any], company: str = "", emails: Optional[List[str]] = None,
+                   phones: Optional[List[str]] = None, website: str = "") -> str:
+    """Why this looks like an existing customer ('' if it doesn't)."""
+    if not idx:
+        return ""
+    for e in emails or []:
+        e = str(e or "").strip().lower()
+        if not e:
+            continue
+        if e in idx["emails"]:
+            return f"customer email {e}"
+        if _domain_of(e) and _domain_of(e) in idx["domains"]:
+            return f"customer domain {_domain_of(e)}"
+    if _domain_of(website) and _domain_of(website) in idx["domains"]:
+        return f"customer website {_domain_of(website)}"
+    if _norm_company(company) and _norm_company(company) in idx["names"]:
+        return f"customer account '{company}'"
+    for ph in phones or []:
+        if _norm_phone(ph) and _norm_phone(ph) in idx["phones"]:
+            return f"customer phone {ph}"
+    return ""
+
+
+def lead_customer_reason(rec: Dict[str, Any], idx: Dict[str, Any]) -> str:
+    return customer_match(idx, rec.get("Company") or "", [rec.get("Email") or "", rec.get("Secondary_Email") or ""],
+                          [rec.get("Phone") or "", rec.get("Mobile") or ""], rec.get("Website") or "")
+
+
+def drop_customers(recs: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int, Optional[str]]:
+    """Leaves out leads that match an existing customer (Zoho Accounts and Contacts). (kept, removed, error)."""
+    if not get_tag_settings().get("skip_customers", True):
+        return recs, 0, None
+    idx, err = customer_index()
+    if not (idx.get("accounts") or idx.get("contacts")):
+        return recs, 0, err or "no Accounts or Contacts found"
+    kept, out = [], []
+    for r in recs:
+        why = lead_customer_reason(r, idx)
+        (out if why else kept).append(r)
+    st.session_state["customer_examples"] = [(r.get("Company") or "", lead_customer_reason(r, idx)) for r in out[:5]]
+    return kept, len(out), err
+
+
+def render_customer_check_box(key: str = "cust") -> None:
+    """The toggle plus what the customer check found."""
+    on = bool(get_tag_settings().get("skip_customers", True))
+
+    def _save() -> None:
+        save_tag_setting("skip_customers", bool(st.session_state.get(f"{key}_skip")))
+    st.session_state.setdefault(f"{key}_skip", on)
+    st.toggle("Leave out existing customers", key=f"{key}_skip", on_change=_save,
+              help="Checks each lead against every Account and Contact in Zoho (SY Comms, SY Plus and SW Telecoms"
+                   " customers): same email, email domain, website, company name or phone number. Matching leads"
+                   " are never loaded or emailed. Shared with everyone.")
+
+
 def drop_blocked_tags(recs: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int, Optional[str]]:
     """Removes leads tagged Not Interested, or with any tag picked under Excluded tags.
     Returns (kept, number removed, error). Also remembers every tag seen, for the dropdown."""
@@ -6683,6 +6837,10 @@ def render_survey_outreach() -> None:
             emailed_out = before - len(recs)
             old_map = dict(ss.get("lead_tag_map") or {})
             recs, n_tagged, tag_err = drop_blocked_tags(recs)
+            recs, _n_cu, _cu_err = drop_customers(recs)
+            n_tagged += _n_cu
+            if _cu_err and get_tag_settings().get("skip_customers", True):
+                tag_err = ((tag_err + "; ") if tag_err else "") + f"customer check: {_cu_err}"
             tag_map = ss.get("lead_tag_map") or {}
             ss["lead_tag_map"] = {**old_map, **tag_map}
             recs = [r for r in recs if SURVEY_TAG.lower() not in [t.lower() for t in tag_map.get(str(r.get("id")), [])]]
@@ -6698,7 +6856,7 @@ def render_survey_outreach() -> None:
         return
     info = ss.get("sv_new_info") or (0, 0, 0, None)
     st.caption(f"{len(recs):,} leads ready to email, newest first. Left out: {info[1]:,} already emailed (by this app or"
-               f" MY PA), opted out or without an email, and {info[2]:,} tagged Not Interested or excluded."
+               f" MY PA), opted out or without an email, and {info[2]:,} tagged Not Interested, excluded or existing customers."
                + (f" ⚠️ Couldn't check tags: {info[3]}" if info[3] else ""))
     if not recs:
         return
@@ -7028,6 +7186,13 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
             if lead_s.email_opt_out:
                 problems.append(f"{nm}: opted out of email in Zoho, not sent")
                 continue
+            if get_tag_settings().get("skip_customers", True):
+                _cidx = customer_index()[0]
+                _cw = customer_match(_cidx, lead_s.company_name, [item.get("to") or ""] + list(lead_s.emails_found or []),
+                                     list(lead_s.phones_found or []), lead_s.website_url or "") if _cidx else ""
+                if _cw:
+                    problems.append(f"{nm}: not sent, looks like an existing customer ({_cw})")
+                    continue
             if not to_s or not clean_email(to_s):
                 problems.append(f"{nm}: no valid email address")
                 continue
@@ -7062,6 +7227,13 @@ def push_to_zoho(ids: List[str], sender: Optional[Dict[str, Any]], new_status: O
             ensure_draft(item)
             to = (item.get("to") or "").strip()
             contact = infer_contact_name_and_role(lead, item["vertical"])[0]
+            if not prepare_only and get_tag_settings().get("skip_customers", True):
+                _cidx = customer_index()[0]
+                _cw = customer_match(_cidx, lead.company_name, [to] + list(lead.emails_found or []),
+                                     list(lead.phones_found or []), lead.website_url or "") if _cidx else ""
+                if _cw:
+                    problems.append(f"{name}: not sent, looks like an existing customer ({_cw})")
+                    continue
             _ro = recent_other_campaign(lead.crm_id) if not prepare_only else None
             if _ro:
                 problems.append(f"{name}: not sent, {_ro[0]} emailed them on {_ro[1].strftime('%d %b')}"
@@ -8760,7 +8932,7 @@ def render_crm_table(df: pd.DataFrame, key: str):
         return st.dataframe(df, use_container_width=True, **common)
 
 
-def render_zoho_setup() -> None:
+def render_zoho_setup(form_key: str = "zoho_setup") -> None:
     """One-off box: swaps a Self Client code for a refresh token, done inside the app."""
     render_html(
         '<div class="pe-panel"><div class="h">One-off Zoho setup</div>'
@@ -8770,7 +8942,7 @@ def render_zoho_setup() -> None:
         "<b>3.</b> Copy the code it shows (starts <b>1000.</b>), paste it here and click Connect. Be quick: codes expire.</div></div>"
     )
     st.code(ZOHO_SCOPE, language=None)
-    with st.form("zoho_setup", border=False):
+    with st.form(form_key, border=False):
         zc1, zc2 = columns([2.2, 1])
         with zc1:
             setup_code = st.text_input("Code from Zoho", type="password", placeholder="1000.xxxxxxxx…")
@@ -8979,6 +9151,7 @@ with col_left:
                                    help="On: loads just the leads that already have an email address, like the MY PA"
                                         " engine, so every batch can be emailed. Off: loads every lead, and enrichment"
                                         " tries to find missing emails on their websites.")
+            render_customer_check_box("cust_main")
             load_btn = st.button("Load leads", type="primary", disabled=not chosen_statuses, **FULL_WIDTH)
             _qp_save("email", [] if email_only else ["all"])
             _qp_save("status", chosen_statuses)
@@ -8997,6 +9170,10 @@ with col_left:
                         recs, n_blocked, tag_err = drop_blocked_tags(recs)
                     st.session_state["n_not_interested"] = n_blocked
                     st.session_state["tag_check_error"] = tag_err
+                    with st.spinner("Leaving out existing customers (Zoho Accounts and Contacts)…"):
+                        recs, n_cust, cust_err = drop_customers(recs)
+                    st.session_state["n_customers"] = n_cust
+                    st.session_state["customer_check_error"] = cust_err
                 if load_error:
                     st.error(load_error)
                 else:
@@ -9038,6 +9215,23 @@ with col_left:
                 if st.session_state.get("tag_check_error"):
                     st.error("⚠️ Couldn't check Zoho tags, so leads tagged Not Interested may be included. Load the"
                              " leads again before sending. (" + str(st.session_state["tag_check_error"]) + ")")
+                _n_cu = st.session_state.get("n_customers") or 0
+                if _n_cu:
+                    _ex = st.session_state.get("customer_examples") or []
+                    st.caption(f"🤝 {_n_cu:,} left out as existing customers, e.g. "
+                               + "; ".join(f"{c} ({w})" for c, w in _ex[:3]))
+                _cerr = st.session_state.get("customer_check_error")
+                if _cerr and get_tag_settings().get("skip_customers", True):
+                    if "permission" in _cerr.lower() or "scope" in _cerr.lower():
+                        st.warning("⚠️ Couldn't check for existing customers yet: Zoho needs a one-off extra"
+                                   " permission to read Accounts and Contacts. Generate a new code with the scope"
+                                   " below, connect, replace ZOHO_REFRESH_TOKEN in Secrets and reboot. Until then,"
+                                   " customers who are also leads may be included.")
+                        with st.expander("Upgrade Zoho permissions", expanded=False):
+                            render_zoho_setup("zoho_setup_cust")
+                    else:
+                        st.warning("⚠️ Couldn't fully check for existing customers, so some may be included."
+                                   f" Load the leads again before sending. ({_cerr})")
             render_excluded_tags_box()
         if crm_ready and not CLEANSE_MODE:
             render_find_new_firms(st.session_state.get("crm_leads") or [], ch_api_key)
@@ -9813,7 +10007,7 @@ def render_zoho_send_panel(ready_sel: List[str], log_now: Dict[str, Any]) -> Non
                 st.info("Sending needs extra Zoho permissions (a one-off). Generate a new code with the scope below"
                         " and connect again, then replace ZOHO_REFRESH_TOKEN in Secrets and reboot.")
                 with st.expander("Upgrade Zoho permissions", expanded=False):
-                    render_zoho_setup()
+                    render_zoho_setup("zoho_setup_send")
             else:
                 st.error(err)
                 if st.button("Try again", key="zs_retry"):
