@@ -4650,7 +4650,18 @@ class SentLog:
         if resp.status_code != 200:
             raise RuntimeError(self._describe(resp.status_code))
         payload = resp.json()
-        content = base64.b64decode(payload.get("content", "") or b"").decode("utf-8-sig").strip()
+        size = int(payload.get("size") or 0)
+        if payload.get("encoding") == "none" or (not payload.get("content") and size > 0):
+            # Over 1 MB: GitHub leaves "content" out, so fetch the raw file (up to 100 MB)
+            raw = requests.get(self._url(), headers={**self._headers(), "Accept": "application/vnd.github.raw+json"},
+                               params={"ref": self.branch}, timeout=60)
+            if raw.status_code != 200:
+                raise RuntimeError(f"Couldn't read {self.path} from GitHub ({raw.status_code}). Nothing was changed.")
+            content = raw.content.decode("utf-8-sig").strip()
+        else:
+            content = base64.b64decode(payload.get("content", "") or b"").decode("utf-8-sig").strip()
+        if (not content or content in ("[]", "null")) and size > 4:
+            raise RuntimeError(f"Couldn't read {self.path} from GitHub. Nothing was changed.")  # Never overwrite it
         if not content or content in ("[]", "null"):
             return {}, payload.get("sha")  # Emptied by hand on GitHub: treat as a fresh start
         try:
@@ -4662,7 +4673,7 @@ class SentLog:
     def _gh_write(self, data: Dict[str, Any], sha: Optional[str], message: str) -> int:
         body: Dict[str, Any] = {
             "message": message,
-            "content": base64.b64encode(json.dumps(data, indent=2, sort_keys=True).encode("utf-8")).decode("ascii"),
+            "content": base64.b64encode(json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")).decode("ascii"),
             "branch": self.branch,
         }
         if sha:
@@ -4677,6 +4688,57 @@ class SentLog:
             403: "GitHub token lacks permission (403). It needs Contents: Read and write on the repo.",
             404: "GitHub repo not found (404). Check GITHUB_REPO in Secrets.",
         }.get(code, f"GitHub returned an error ({code}).")
+
+    # ---------- History (to restore records lost by the old 1 MB bug) ----------
+    def _api(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+        resp = requests.get(f"https://api.github.com/repos/{self.repo}{path}", headers=self._headers(),
+                            params=params, timeout=60)
+        if resp.status_code != 200:
+            raise RuntimeError(self._describe(resp.status_code))
+        return resp.json()
+
+    def versions(self, days: int = 45, max_commits: int = 1500, progress=None) -> List[Dict[str, Any]]:
+        """Every saved version of this log in the last `days`, newest first: {sha, when, size, blob}."""
+        since = (datetime.now(ZoneInfo("Europe/London")) - timedelta(days=days)).isoformat(timespec="seconds")
+        commits: List[Dict[str, Any]] = []
+        for page in range(1, max_commits // 100 + 1):
+            batch = self._api("/commits", {"path": self.path, "sha": self.branch, "since": since, "per_page": 100,
+                                           "page": page}) or []
+            commits += batch
+            if len(batch) < 100:
+                break
+        out = []
+        for n, c in enumerate(commits, 1):
+            tree = self._api(f"/git/trees/{c['commit']['tree']['sha']}", {"recursive": "1"})
+            entry = next((t for t in tree.get("tree") or [] if t.get("path") == self.path), None)
+            if entry:
+                out.append({"sha": c["sha"], "when": c["commit"]["committer"]["date"], "size": int(entry.get("size") or 0),
+                            "blob": entry["sha"]})
+            if progress:
+                progress(n / max(len(commits), 1))
+        return out
+
+    def read_blob(self, blob_sha: str) -> Dict[str, Any]:
+        data = self._api(f"/git/blobs/{blob_sha}")
+        content = base64.b64decode(data.get("content") or b"").decode("utf-8-sig").strip()
+        try:
+            out = json.loads(content) if content and content not in ("[]", "null") else {}
+        except json.JSONDecodeError:
+            return {}
+        return out if isinstance(out, dict) else {}
+
+    def lost_records(self, progress=None) -> Tuple[Dict[str, Any], int]:
+        """Records in an earlier, bigger version that the current log no longer has. ({key: record}, versions checked)."""
+        vers = self.versions(progress=progress)
+        # A version followed by a much smaller one was wiped by the old bug: its records are worth getting back
+        peaks = [vers[i] for i in range(1, len(vers)) if vers[i]["size"] > 2000 and vers[i - 1]["size"] < vers[i]["size"] * 0.8]
+        current = self._gh_read()[0]
+        lost: Dict[str, Any] = {}
+        for v in reversed(peaks):  # Oldest first, so the newest copy of each record wins
+            for k, rec in self.read_blob(v["blob"]).items():
+                if k not in current:
+                    lost[k] = rec
+        return lost, len(vers)
 
     # ---------- Local backend ----------
     def _local_read(self) -> Dict[str, Any]:
@@ -6722,6 +6784,61 @@ def drop_blocked_tags(recs: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]],
     blocked = {rid: hits for rid, hits in blocked.items() if hits}
     st.session_state["blocked_tag_names"] = sorted({h for hits in blocked.values() for h in hits}, key=str.lower)
     return [r for r in recs if str(r.get("id")) not in blocked], len(blocked), None
+
+
+def render_log_repair() -> None:
+    """One-off: finds sends that the old 1 MB bug wiped from a campaign's log, and puts them back."""
+    with st.expander("🛟  Check sent logs for lost records", expanded=False):
+        st.caption("Until 18 Dec, a sent log that grew past 1 MB on GitHub could be wiped by the next save (the IT"
+                   " support log was). That's fixed. This checks each campaign's saved history on GitHub and puts any"
+                   " lost sends back, so the gap between campaigns, Lead Overview and the weekly summary are right again.")
+        if st.button("🔍  Check every campaign's log", key="repair_scan", **FULL_WIDTH):
+            found, bar = {}, st.progress(0.0, text="Checking GitHub history…")
+            defs = list(_all_campaign_defs().items())
+            for n, (k, c) in enumerate(defs, 1):
+                log = SentLog(c["log_secret"], c["log_file"], c["log_local"])
+                if log.backend != "github":
+                    continue
+                try:
+                    lost, nv = log.lost_records(progress=lambda f, n=n: bar.progress(
+                        min(((n - 1) + f) / len(defs), 1.0), text=f"Checking {c['label']} ({n} of {len(defs)})…"))
+                except Exception as exc:
+                    found[k] = {"label": c["label"], "error": str(exc)}
+                    continue
+                if lost:
+                    found[k] = {"label": c["label"], "lost": lost, "versions": nv}
+            bar.empty()
+            st.session_state["repair_found"] = found
+        found = st.session_state.get("repair_found")
+        if found is None:
+            return
+        rows = [(v["label"], len(v.get("lost") or {}), v.get("error", "")) for v in found.values()]
+        if not any(r[1] for r in rows):
+            st.success("All campaign logs are complete. Nothing to restore."
+                       + (" (Some couldn't be checked: " + "; ".join(f"{r[0]}: {r[2]}" for r in rows if r[2]) + ")"
+                          if any(r[2] for r in rows) else ""))
+            return
+        st.dataframe(pd.DataFrame([{"Campaign": r[0], "Sends to restore": r[1], "Note": r[2]} for r in rows]),
+                     hide_index=True, use_container_width=True)
+        total = sum(r[1] for r in rows)
+        if st.button(f"🛟  Restore {total:,} sends", type="primary", key="repair_go", **FULL_WIDTH):
+            errs, done = [], 0
+            for k, v in found.items():
+                if not v.get("lost"):
+                    continue
+                c = _all_campaign_defs().get(k)
+                if not c:
+                    continue
+                try:
+                    SentLog(c["log_secret"], c["log_file"], c["log_local"]).apply(
+                        dict(v["lost"]), f"Lead Revival: restored {len(v['lost'])} sends lost by the 1 MB bug")
+                    done += len(v["lost"])
+                except Exception as exc:
+                    errs.append(f"{v['label']}: {exc}")
+            st.session_state.pop("repair_found", None)
+            st.session_state.pop("sent_log_data", None)
+            st.session_state.pop("all_sends_cache", None)
+            (st.warning if errs else st.success)(f"Restored {done:,} sends." + (" " + "; ".join(errs) if errs else ""))
 
 
 def render_excluded_tags_box() -> None:
@@ -9233,6 +9350,7 @@ with col_left:
                         st.warning("⚠️ Couldn't fully check for existing customers, so some may be included."
                                    f" Load the leads again before sending. ({_cerr})")
             render_excluded_tags_box()
+            render_log_repair()
         if crm_ready and not CLEANSE_MODE:
             render_find_new_firms(st.session_state.get("crm_leads") or [], ch_api_key)
 
